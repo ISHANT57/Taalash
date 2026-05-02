@@ -27,10 +27,20 @@
 
     <div class="home-stats">
       Searching across
-      <strong>{{ stats.documents_indexed }}</strong> documents &nbsp;·&nbsp;
+      <strong id="doc-count">{{ stats.documents_indexed }}</strong> documents &nbsp;·&nbsp;
       <strong>{{ stats.unique_terms }}</strong> indexed terms &nbsp;·&nbsp;
       <strong>{{ stats.total_queries }}</strong> queries served
     </div>
+
+    {% if crawl_status and crawl_status.running %}
+    <div id="crawl-banner" style="margin-top:1rem;padding:8px 18px;background:#e8f0fe;border:1px solid #1a73e8;border-radius:8px;font-size:0.85rem;color:#1a73e8;">
+      &#9881; <span id="crawl-msg">{{ crawl_status.message }}</span>
+    </div>
+    {% elif crawl_status and crawl_status.message %}
+    <div style="margin-top:1rem;padding:8px 18px;background:#e6f4ea;border:1px solid #0d652d;border-radius:8px;font-size:0.85rem;color:#0d652d;">
+      &#10003; {{ crawl_status.message }}
+    </div>
+    {% endif %}
 
     <div style="margin-top:2rem; display:flex; gap:12px;">
       <a href="/crawl" class="btn btn-outline" style="font-size:0.85rem; padding:8px 18px;">
@@ -47,6 +57,30 @@
   </div>
 
   <script>
+    // Poll crawl status while running
+    (function pollCrawl() {
+      const banner = document.getElementById('crawl-banner');
+      const msg    = document.getElementById('crawl-msg');
+      if (!banner) return;
+      setTimeout(function tick() {
+        fetch('/api/crawl-status').then(r => r.json()).then(d => {
+          if (d.running) {
+            if (msg) msg.textContent = d.message;
+            setTimeout(tick, 3000);
+          } else {
+            banner.style.background = '#e6f4ea';
+            banner.style.borderColor = '#0d652d';
+            banner.style.color = '#0d652d';
+            if (msg) msg.textContent = '✓ ' + d.message;
+            fetch('/api/stats').then(r=>r.json()).then(s=>{
+              const el = document.getElementById('doc-count');
+              if (el) el.textContent = s.documents_indexed;
+            });
+          }
+        });
+      }, 3000);
+    })();
+
     const input = document.getElementById('search-input');
     const box   = document.getElementById('suggestions-box');
     let timer;

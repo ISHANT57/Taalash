@@ -1,8 +1,6 @@
 """
-Query Processor
-IR concept: Query Transformation — apply the same text pipeline to the query
-as was applied during indexing, so query terms match index terms.
-Also handles query suggestions based on query log history.
+Query Processor (PostgreSQL version)
+IR concept: query transformation + logging for evaluation and suggestions.
 """
 
 from database.db import get_connection
@@ -12,13 +10,7 @@ from indexing.preprocessing import preprocess, spell_correct
 
 def process_query(raw_query: str, vocabulary: set = None, correct_spelling: bool = True) -> dict:
     """
-    Transform a raw query string into processed terms.
-    
-    Steps:
-    1. (Optional) Spell correction
-    2. Tokenization
-    3. Stopword removal + stemming (same pipeline as indexing)
-    
+    Transform raw query: optional spell correct → tokenize → stopwords → stem.
     Returns dict with original, corrected, and processed terms.
     """
     corrected = raw_query
@@ -37,46 +29,40 @@ def process_query(raw_query: str, vocabulary: set = None, correct_spelling: bool
 
 
 def log_query(query: str, result_count: int) -> int:
-    """
-    Persist query to the query log.
-    IR concept: query logging for evaluation + suggestions.
-    Returns query_id.
-    """
     conn = get_connection()
     c = conn.cursor()
     c.execute(
-        'INSERT INTO query_log (query, result_count) VALUES (?, ?)',
+        'INSERT INTO query_log (query, result_count) VALUES (%s, %s) RETURNING id',
         (query.strip().lower(), result_count)
     )
+    row = c.fetchone()
     conn.commit()
-    qid = c.lastrowid
     conn.close()
-    return qid
+    return row['id']
 
 
 def log_click(query_id: int, doc_id: int):
-    """Record a user click (implicit relevance signal)."""
     conn = get_connection()
     c = conn.cursor()
-    c.execute('INSERT INTO click_log (query_id, doc_id) VALUES (?, ?)', (query_id, doc_id))
+    c.execute(
+        'INSERT INTO click_log (query_id, doc_id) VALUES (%s, %s)',
+        (query_id, doc_id)
+    )
     conn.commit()
     conn.close()
 
 
 def get_suggestions(partial: str, limit: int = 5) -> list:
-    """
-    Return query suggestions based on logged past queries.
-    IR concept: query completion from query log.
-    """
+    """Log-based query autocomplete."""
     conn = get_connection()
     c = conn.cursor()
     c.execute(
-        '''SELECT query, COUNT(*) as freq
+        '''SELECT query, COUNT(*) AS freq
            FROM query_log
-           WHERE query LIKE ?
+           WHERE query LIKE %s
            GROUP BY query
            ORDER BY freq DESC
-           LIMIT ?''',
+           LIMIT %s''',
         (f'{partial.lower()}%', limit)
     )
     rows = c.fetchall()
