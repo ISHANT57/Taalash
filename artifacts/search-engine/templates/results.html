@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ query }} — IRSearch</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+  <!-- Sticky header with search bar -->
+  <header class="results-header">
+    <a href="/" class="results-logo">IR<span>Search</span></a>
+    <form class="search-form" action="/search" method="get" autocomplete="off" style="flex:1;max-width:600px;position:relative;">
+      <input
+        type="text"
+        name="q"
+        id="search-input"
+        class="search-input"
+        value="{{ query }}"
+      >
+      <button type="submit" class="search-btn">&#128269;</button>
+      <div class="suggestions-box" id="suggestions-box"></div>
+    </form>
+    <a href="/admin" style="font-size:0.82rem;color:#5f6368;white-space:nowrap;">Analytics</a>
+  </header>
+
+  <div class="results-body">
+
+    <!-- Spell correction notice -->
+    {% if was_corrected %}
+    <div class="correction-note">
+      Showing results for <strong>{{ corrected }}</strong> &mdash;
+      <a href="/search?q={{ query | urlencode }}&nocorrect=1">search for original</a>
+    </div>
+    {% endif %}
+
+    <!-- Evaluation metrics (shown when ground truth exists) -->
+    {% if eval_metrics and eval_metrics.get('precision') is not none %}
+    <div class="eval-box">
+      <strong>Evaluation (IR metrics):</strong>
+      &nbsp; Precision: <strong>{{ eval_metrics.precision }}</strong>
+      &nbsp;&middot;&nbsp; Recall: <strong>{{ eval_metrics.recall }}</strong>
+      &nbsp;&middot;&nbsp; F1: <strong>{{ eval_metrics.f1 }}</strong>
+      &nbsp;&middot;&nbsp; P@5: <strong>{{ eval_metrics.precision_at_5 }}</strong>
+      &nbsp;&middot;&nbsp; {{ eval_metrics.relevant_retrieved }} / {{ eval_metrics.relevant_total }} relevant docs found
+    </div>
+    {% endif %}
+
+    <!-- Results count -->
+    <p class="results-meta">
+      About <strong>{{ results | length }}</strong> result{{ 's' if results | length != 1 }} for
+      &ldquo;<em>{{ query }}</em>&rdquo;
+      &nbsp;&middot;&nbsp; Ranked by TF&#8209;IDF cosine similarity
+    </p>
+
+    <!-- Result list -->
+    {% if results %}
+      {% for r in results %}
+      <div class="result-item" onclick="recordClick({{ query_id }}, {{ r.doc_id }}, '{{ r.url }}')">
+        <div class="result-url">{{ r.url }}</div>
+        <a class="result-title" href="{{ r.url }}" target="_blank" rel="noopener">
+          {{ r.title or r.url }}
+        </a>
+        <div class="result-snippet">{{ r.snippet | highlight(query_terms) | safe }}</div>
+        <div class="result-score">
+          Relevance score: {{ r.score }}
+          &nbsp;&middot;&nbsp;
+          <button
+            onclick="event.stopPropagation(); markRelevant({{ query_id }}, {{ r.doc_id }}, this)"
+            style="background:none;border:none;cursor:pointer;font-size:0.75rem;color:#1a73e8;padding:0;"
+            title="Mark as relevant (ground truth for evaluation)"
+          >&#10003; Mark relevant</button>
+        </div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <div class="no-results">
+        <h2>No results found for &ldquo;{{ query }}&rdquo;</h2>
+        <p>Try different keywords, or <a href="/crawl">crawl new URLs</a> to expand the index.</p>
+      </div>
+    {% endif %}
+
+  </div>
+
+  <script>
+    // Autocomplete
+    const input = document.getElementById('search-input');
+    const box   = document.getElementById('suggestions-box');
+    let timer;
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      const q = input.value.trim();
+      if (q.length < 2) { box.style.display = 'none'; return; }
+      timer = setTimeout(() => {
+        fetch('/api/suggest?q=' + encodeURIComponent(q))
+          .then(r => r.json())
+          .then(data => {
+            if (!data.length) { box.style.display = 'none'; return; }
+            box.innerHTML = data.map(s =>
+              `<div class="suggestion-item" onclick="document.querySelector('[name=q]').value='${s}';document.querySelector('form').submit()">${s}</div>`
+            ).join('');
+            box.style.display = 'block';
+          });
+      }, 200);
+    });
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.search-form')) box.style.display = 'none';
+    });
+
+    // Record click (implicit relevance signal)
+    function recordClick(queryId, docId, url) {
+      fetch('/api/click', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({query_id: queryId, doc_id: docId})
+      });
+    }
+
+    // Mark document as relevant (ground truth for precision/recall)
+    function markRelevant(queryId, docId, btn) {
+      const query = new URLSearchParams(location.search).get('q') || '';
+      fetch('/api/relevant', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({query: query, doc_id: docId})
+      }).then(() => {
+        btn.textContent = '✓ Marked';
+        btn.style.color = '#0d652d';
+        btn.disabled = true;
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Crawl URLs — IRSearch</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="nav-bar">
+    <a href="/" class="nav-link">&#127968; Home</a>
+    <a href="/crawl" class="nav-link active">&#127760; Crawl</a>
+    <a href="/admin" class="nav-link">&#128202; Analytics</a>
+  </div>
+
+  <div class="page-wrapper">
+    <div class="page-header">
+      <div>
+        <h1>&#127760; Web Crawler</h1>
+        <p style="color:#5f6368;font-size:0.9rem;margin-top:4px;">
+          BFS crawler — explores pages level by level from seed URLs
+        </p>
+      </div>
+    </div>
+
+    {% if success %}
+    <div class="alert alert-success">
+      &#10003; Successfully crawled and indexed <strong>{{ doc_count }}</strong> new documents.
+    </div>
+    {% endif %}
+
+    {% if error %}
+    <div class="alert alert-error">&#10007; {{ error }}</div>
+    {% endif %}
+
+    <div class="card">
+      <h2>Crawl Settings</h2>
+      <form method="post" action="/crawl" id="crawl-form">
+
+        <label for="seed_urls">Seed URLs (one per line)</label>
+        <textarea
+          name="seed_urls"
+          id="seed_urls"
+          placeholder="https://en.wikipedia.org/wiki/Information_retrieval&#10;https://en.wikipedia.org/wiki/Web_search_engine"
+        ></textarea>
+
+        <div class="form-row">
+          <div>
+            <label for="max_depth">Max crawl depth</label>
+            <select name="max_depth" id="max_depth">
+              <option value="1">1 — seed pages only</option>
+              <option value="2" selected>2 — seeds + links</option>
+              <option value="3">3 — deeper crawl</option>
+            </select>
+          </div>
+          <div>
+            <label for="max_docs">Max documents</label>
+            <select name="max_docs" id="max_docs">
+              <option value="10">10</option>
+              <option value="20" selected>20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="checkbox-row">
+          <input type="checkbox" name="same_domain" id="same_domain" checked>
+          <label for="same_domain" style="margin:0;">Stay on same domain only</label>
+        </div>
+
+        <button type="submit" class="btn" id="crawl-btn">&#127760; Start Crawl</button>
+      </form>
+    </div>
+
+    <div class="card" style="font-size:0.88rem;color:#5f6368;line-height:1.7;">
+      <h2>How the Crawler Works</h2>
+      <p>
+        <strong>BFS URL Frontier:</strong> Starts from seed URLs and explores outgoing links
+        breadth-first up to the configured depth.<br>
+        <strong>Duplicate detection:</strong> MD5 checksums prevent re-indexing identical content.<br>
+        <strong>Politeness:</strong> A 0.5s delay between requests avoids overloading servers.<br>
+        <strong>After crawling:</strong> The inverted index is automatically rebuilt from all stored documents.
+      </p>
+    </div>
+  </div>
+
+  <script>
+    document.getElementById('crawl-form').addEventListener('submit', function() {
+      const btn = document.getElementById('crawl-btn');
+      btn.textContent = '&#8987; Crawling... this may take a moment';
+      btn.disabled = true;
+    });
+  </script>
+</body>
+</html>

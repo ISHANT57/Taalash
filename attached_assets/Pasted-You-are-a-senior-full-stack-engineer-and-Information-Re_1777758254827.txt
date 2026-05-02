@@ -1,0 +1,181 @@
+You are a senior full-stack engineer and Information Retrieval (IR) expert.
+
+I want to build a COMPLETE SEARCH ENGINE PROJECT on Replit that strictly follows Information Retrieval concepts from "Search Engines: Information Retrieval in Practice".
+
+The project must be FULLY WORKING inside a single Replit workspace and structured professionally.
+
+-------------------------------------
+🎯 PROJECT GOAL
+-------------------------------------
+Build a toy search engine that demonstrates:
+
+- Indexing process (offline)
+- Query process (online)
+- Ranking based on relevance
+- Evaluation (precision + recall)
+
+This must follow IR principles (NOT just keyword matching).
+
+-------------------------------------
+⚙️ TECH STACK (REPLIT FRIENDLY)
+-------------------------------------
+Backend: Python (Flask)
+Frontend: HTML + CSS + minimal JS (no heavy frameworks)
+Database: SQLite (file-based, Replit compatible)
+
+-------------------------------------
+📁 PROJECT STRUCTURE (STRICT)
+-------------------------------------
+/project-root
+│
+├── app.py                  # Flask app (entry point)
+├── crawler/
+│   └── crawler.py         # BFS web crawler
+│
+├── indexing/
+│   ├── parser.py          # HTML parsing
+│   ├── tokenizer.py       # tokenization
+│   ├── preprocessing.py   # stopwords + stemming
+│   ├── indexer.py         # inverted index creation
+│
+├── query/
+│   ├── query_processor.py # query transformation
+│   ├── ranker.py          # TF-IDF + cosine similarity
+│
+├── evaluation/
+│   ├── metrics.py         # precision, recall
+│   ├── logger.py          # query logs
+│
+├── database/
+│   └── db.py              # SQLite connection + schema
+│
+├── templates/
+│   ├── index.html         # search page
+│   ├── results.html       # results page
+│
+├── static/
+│   └── style.css
+│
+├── data/
+│   └── documents.json     # stored crawled docs
+│
+├── requirements.txt
+└── README.md
+
+-------------------------------------
+🧠 INDEXING PROCESS (OFFLINE)
+-------------------------------------
+
+1. WEB CRAWLER:
+- BFS-based crawling using a queue (URL frontier)
+- Input: seed URLs
+- Limit depth (max depth = 2 or 3)
+- Extract links and text using BeautifulSoup
+- Avoid revisiting URLs
+
+2. DOCUMENT STORE:
+- Store documents in JSON or SQLite
+- Fields:
+  - doc_id
+  - URL
+  - title
+  - content
+
+3. TEXT TRANSFORMATION PIPELINE:
+- Tokenization (split text)
+- Stopword removal
+- Stemming (Porter Stemmer)
+
+4. INDEX CREATION:
+- Build inverted index:
+  term → [(doc_id, tf, positions)]
+- Store index in memory + optional persistence
+
+-------------------------------------
+🔍 QUERY PROCESS (ONLINE)
+-------------------------------------
+
+1. QUERY TRANSFORMATION:
+- Tokenization
+- Stopword removal
+- Stemming
+
+2. RANKING MODEL:
+- Implement TF-IDF
+- Use cosine similarity
+
+Score(q, d) = Σ (qi × di)
+
+3. SEARCH:
+- Retrieve candidate docs using inverted index
+- Rank them using TF-IDF
+- Return sorted results
+
+4. RESULTS OUTPUT:
+- Show:
+  - title
+  - URL
+  - snippet (first 200 chars)
+  - highlighted keywords
+
+-------------------------------------
+📊 EVALUATION SYSTEM
+-------------------------------------
+
+1. PRECISION:
+Precision = relevant retrieved / total retrieved
+
+2. RECALL:
+Recall = relevant retrieved / total relevant
+
+3. LOGGING:
+- Store queries in SQLite
+- Store clicked results
+
+-------------------------------------
+🚀 EXTRA FEATURES (OPTIONAL BUT INCLUDE IF POSSIBLE)
+-------------------------------------
+
+- Spell correction (basic)
+- Query suggestions
+- Duplicate detection using hashing
+- Simple PageRank simulation (based on links)
+
+-------------------------------------
+🎨 UI REQUIREMENTS
+-------------------------------------
+
+- Simple Google-like search page
+- Search bar centered
+- Results page clean and minimal
+- Highlight query terms
+
+-------------------------------------
+⚡ REPLIT REQUIREMENTS
+-------------------------------------
+
+- Must run with: python app.py
+- Include requirements.txt
+- No complex dependencies
+- Use only lightweight libraries:
+  - flask
+  - beautifulsoup4
+  - nltk (if needed)
+
+-------------------------------------
+📦 OUTPUT REQUIRED
+-------------------------------------
+
+1. FULL WORKING CODE for all files
+2. Clear step-by-step explanation
+3. Comments in code explaining IR concepts
+4. Instructions to run on Replit
+
+-------------------------------------
+IMPORTANT:
+-------------------------------------
+- Follow IR architecture:
+  Indexing (offline) + Query (online)
+- Code must be clean, modular, beginner-friendly
+- Avoid unnecessary complexity
+- Focus on clarity + correctness

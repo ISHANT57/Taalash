@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Analytics — IRSearch</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="nav-bar">
+    <a href="/" class="nav-link">&#127968; Home</a>
+    <a href="/crawl" class="nav-link">&#127760; Crawl</a>
+    <a href="/admin" class="nav-link active">&#128202; Analytics</a>
+  </div>
+
+  <div class="page-wrapper">
+    <div class="page-header">
+      <div>
+        <h1>&#128202; Analytics &amp; Evaluation</h1>
+        <p style="color:#5f6368;font-size:0.9rem;margin-top:4px;">
+          Query logs, retrieval statistics, and IR evaluation metrics
+        </p>
+      </div>
+      <form action="/reindex" method="post" style="margin-left:auto;">
+        <button type="submit" class="btn btn-outline" style="font-size:0.85rem;">
+          &#9851; Rebuild Index
+        </button>
+      </form>
+    </div>
+
+    <!-- Stats grid -->
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-value">{{ stats.documents_indexed }}</div>
+        <div class="stat-label">Documents indexed</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-value">{{ stats.unique_terms }}</div>
+        <div class="stat-label">Unique terms</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-value">{{ stats.total_queries }}</div>
+        <div class="stat-label">Queries served</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-value">{{ stats.total_clicks }}</div>
+        <div class="stat-label">Result clicks</div>
+      </div>
+    </div>
+
+    <!-- Top queries -->
+    <div class="card">
+      <h2>&#128200; Top Queries</h2>
+      {% if top %}
+      <table>
+        <thead>
+          <tr>
+            <th>Query</th>
+            <th>Frequency</th>
+            <th>Avg results</th>
+            <th>Evaluate</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for q in top %}
+          <tr>
+            <td><a href="/search?q={{ q.query | urlencode }}">{{ q.query }}</a></td>
+            <td>{{ q.frequency }}</td>
+            <td>{{ "%.1f" | format(q.avg_results) }}</td>
+            <td>
+              <button onclick="evalQuery('{{ q.query }}')" class="btn btn-outline" style="font-size:0.78rem;padding:4px 10px;">
+                P/R
+              </button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="color:#aaa;font-size:0.9rem;">No queries yet. Try searching for something!</p>
+      {% endif %}
+    </div>
+
+    <!-- Zero-result queries -->
+    {% if zero %}
+    <div class="card">
+      <h2>&#10007; Zero-Result Queries</h2>
+      <p style="font-size:0.85rem;color:#5f6368;margin-bottom:12px;">
+        These queries returned no results — consider crawling more relevant URLs.
+      </p>
+      <table>
+        <thead><tr><th>Query</th><th>Times searched</th></tr></thead>
+        <tbody>
+          {% for q in zero %}
+          <tr>
+            <td>{{ q.query }}</td>
+            <td>{{ q.frequency }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    <!-- Recent queries -->
+    <div class="card">
+      <h2>&#128336; Recent Queries</h2>
+      {% if recent %}
+      <table>
+        <thead>
+          <tr><th>Query</th><th>Time</th><th>Results</th></tr>
+        </thead>
+        <tbody>
+          {% for q in recent %}
+          <tr>
+            <td><a href="/search?q={{ q.query | urlencode }}">{{ q.query }}</a></td>
+            <td style="color:#5f6368;font-size:0.82rem;">{{ q.timestamp }}</td>
+            <td>{{ q.result_count }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="color:#aaa;font-size:0.9rem;">No queries logged yet.</p>
+      {% endif %}
+    </div>
+
+    <!-- Eval result display -->
+    <div id="eval-result" style="display:none;" class="card">
+      <h2>&#128203; Evaluation Result</h2>
+      <div id="eval-content"></div>
+    </div>
+
+  </div>
+
+  <script>
+    function evalQuery(query) {
+      fetch('/api/eval?q=' + encodeURIComponent(query))
+        .then(r => r.json())
+        .then(data => {
+          const box = document.getElementById('eval-result');
+          const content = document.getElementById('eval-content');
+          box.style.display = 'block';
+
+          if (data.note) {
+            content.innerHTML = `<p style="color:#5f6368;">${data.note}</p>
+              <p style="font-size:0.85rem;margin-top:8px;">
+                To enable evaluation, search for "<strong>${query}</strong>", then click
+                <em>"Mark relevant"</em> on results that are truly relevant. Then run evaluation again.
+              </p>`;
+          } else {
+            content.innerHTML = `
+              <p style="margin-bottom:8px;">Query: <strong>${query}</strong></p>
+              <table style="max-width:400px;">
+                <tr><td>Precision</td><td><strong>${data.precision}</strong></td></tr>
+                <tr><td>Recall</td><td><strong>${data.recall}</strong></td></tr>
+                <tr><td>F1 Score</td><td><strong>${data.f1}</strong></td></tr>
+                <tr><td>Precision@5</td><td><strong>${data.precision_at_5}</strong></td></tr>
+                <tr><td>Relevant retrieved</td><td>${data.relevant_retrieved} / ${data.relevant_total}</td></tr>
+              </table>`;
+          }
+          box.scrollIntoView({behavior:'smooth'});
+        });
+    }
+  </script>
+</body>
+</html>

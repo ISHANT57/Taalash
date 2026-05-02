@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IR Search Engine</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="home-wrapper">
+    <div class="logo">IR<span>Search</span></div>
+
+    <div class="search-box-wrapper">
+      <form class="search-form" action="/search" method="get" autocomplete="off">
+        <input
+          type="text"
+          name="q"
+          id="search-input"
+          class="search-input"
+          placeholder="Search indexed documents..."
+          autofocus
+        >
+        <button type="submit" class="search-btn" title="Search">&#128269;</button>
+        <div class="suggestions-box" id="suggestions-box"></div>
+      </form>
+    </div>
+
+    <div class="home-stats">
+      Searching across
+      <strong>{{ stats.documents_indexed }}</strong> documents &nbsp;·&nbsp;
+      <strong>{{ stats.unique_terms }}</strong> indexed terms &nbsp;·&nbsp;
+      <strong>{{ stats.total_queries }}</strong> queries served
+    </div>
+
+    <div style="margin-top:2rem; display:flex; gap:12px;">
+      <a href="/crawl" class="btn btn-outline" style="font-size:0.85rem; padding:8px 18px;">
+        &#127760; Crawl URLs
+      </a>
+      <a href="/admin" class="btn btn-outline" style="font-size:0.85rem; padding:8px 18px;">
+        &#128202; Analytics
+      </a>
+    </div>
+
+    <p style="margin-top:3rem; font-size:0.8rem; color:#aaa;">
+      Built on IR principles &mdash; TF&#8209;IDF &middot; Cosine Similarity &middot; Inverted Index &middot; PageRank
+    </p>
+  </div>
+
+  <script>
+    const input = document.getElementById('search-input');
+    const box   = document.getElementById('suggestions-box');
+    let timer;
+
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      const q = input.value.trim();
+      if (q.length < 2) { box.style.display = 'none'; return; }
+      timer = setTimeout(() => {
+        fetch('/api/suggest?q=' + encodeURIComponent(q))
+          .then(r => r.json())
+          .then(data => {
+            if (!data.length) { box.style.display = 'none'; return; }
+            box.innerHTML = data.map(s =>
+              `<div class="suggestion-item" onclick="document.querySelector('[name=q]').value='${s}';document.querySelector('form').submit()">${s}</div>`
+            ).join('');
+            box.style.display = 'block';
+          });
+      }, 200);
+    });
+
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.search-form')) box.style.display = 'none';
+    });
+  </script>
+</body>
+</html>
