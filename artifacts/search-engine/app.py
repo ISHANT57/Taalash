@@ -25,7 +25,7 @@ import re
 import sys
 import threading
 
-from flask import Flask, jsonify, redirect, render_template, request, url_for
+from flask import Flask, jsonify, redirect, render_template, request, send_from_directory, url_for
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -275,6 +275,10 @@ with app.app_context():
 # ─────────────────────────────────────────────────────────────
 # Routes
 # ─────────────────────────────────────────────────────────────
+@app.route('/favicon.ico')
+def favicon():
+    return send_from_directory(app.static_folder, 'favicon.svg', mimetype='image/svg+xml')
+
 @app.route('/')
 def index():
     return render_template('index.html', stats=get_stats(), crawl_status=_crawl_status)

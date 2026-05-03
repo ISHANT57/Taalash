@@ -3,12 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TAALASH</title>
+  <title>TAALASH — Intelligent Search</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 
   <nav class="home-nav">
+    <a href="/docs">Documents</a>
+    <a href="/history">History</a>
+    <a href="/compare">Compare</a>
     <a href="/admin">Analytics</a>
     <a href="/crawl">Crawl</a>
     <a href="/visualize">How It Works</a>
@@ -16,78 +20,77 @@
 
   <div class="home-body">
 
-    <!-- Colourful Google-style logo -->
     <div class="home-logo logo">
       <span class="l1">T</span><span class="l2">A</span><span class="l3">A</span><span class="l4">L</span><span class="l5">A</span><span class="l6">S</span><span class="l7">H</span>
     </div>
 
-    <!-- Search bar -->
+    <p class="tagline">Intelligent Information Retrieval &nbsp;·&nbsp; BM25 · Cosine · Phrase · Click</p>
+
     <div class="searchbar-wrap">
       <form action="/search" method="get" id="home-form" autocomplete="off">
         <div class="searchbar" id="searchbar">
-          <!-- Search icon -->
           <svg class="icon-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
           </svg>
-
-          <input type="text" name="q" id="q" placeholder="Search the web"
+          <input type="text" name="q" id="q" placeholder="Search the index…"
                  autofocus spellcheck="false">
-
-          <!-- Clear -->
           <button type="button" class="clear-btn" onclick="clearInput()" title="Clear">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
             </svg>
           </button>
-
-          <!-- Voice -->
           <button type="button" class="voice-btn" title="Voice search">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/>
-              <line x1="8" y1="23" x2="16" y2="23"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>
             </svg>
           </button>
         </div>
-
-        <!-- Autocomplete -->
         <div class="ac-dropdown" id="ac-dropdown"></div>
       </form>
     </div>
 
-    <!-- Buttons -->
     <div class="search-btns">
-      <button type="submit" form="home-form" class="btn-search">TAALASH</button>
+      <button type="submit" form="home-form" class="btn-search primary">TAALASH Search</button>
       <button type="button" class="btn-search" onclick="feelingLucky()">I'm Feeling Lucky</button>
     </div>
 
-    <!-- Stats line -->
     <div class="home-links" style="margin-top:28px;">
-      <span id="doc-count">{{ stats.documents_indexed }}</span> documents &nbsp;·&nbsp;
-      <span id="term-count">{{ stats.unique_terms }}</span> indexed terms &nbsp;·&nbsp;
-      <span>{{ stats.total_queries }}</span> queries served
+      <span class="stat-num" id="doc-count">{{ stats.documents_indexed }}</span> documents
+      &nbsp;·&nbsp;
+      <span class="stat-num" id="term-count">{{ stats.unique_terms }}</span> indexed terms
+      &nbsp;·&nbsp;
+      <span class="stat-num">{{ stats.total_queries }}</span> queries served
     </div>
 
-    <!-- Crawl status banner -->
-    {% if crawl_status and (crawl_status.running or crawl_status.message) %}
-    <div class="crawl-banner {% if not crawl_status.running %}done{% endif %}" id="crawl-banner">
-      {% if crawl_status.running %}<div class="spinner"></div>{% else %}
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-        <polyline points="20 6 9 17 4 12"/>
-      </svg>
-      {% endif %}
+    <div class="feature-chips">
+      <span class="chip"><span class="chip-dot" style="background:#4285f4"></span>BM25 Ranking</span>
+      <span class="chip"><span class="chip-dot" style="background:#ea4335"></span>TF-IDF Cosine</span>
+      <span class="chip"><span class="chip-dot" style="background:#fbbc05"></span>Phrase Queries</span>
+      <span class="chip"><span class="chip-dot" style="background:#34a853"></span>Click Re-ranking</span>
+      <span class="chip"><span class="chip-dot" style="background:#4285f4"></span>BFS Crawler</span>
+      <span class="chip"><span class="chip-dot" style="background:#ea4335"></span>Inverted Index</span>
+      <span class="chip"><span class="chip-dot" style="background:#fbbc05"></span>P/R Evaluation</span>
+      <span class="chip"><span class="chip-dot" style="background:#34a853"></span>A/B Compare</span>
+    </div>
+
+    {% if crawl_status and crawl_status.running %}
+    <div class="crawl-banner" id="crawl-banner" style="margin-top:24px;">
+      <div class="spinner"></div>
       <span id="crawl-msg">{{ crawl_status.message }}</span>
     </div>
     {% endif %}
 
   </div>
 
-  <!-- Footer -->
   <footer class="site-footer">
-    <div>Built on IR principles — TF&#8209;IDF · Cosine Similarity · Inverted Index · PageRank</div>
+    <div>Built on IR principles — TF&#8209;IDF · BM25 · Cosine Similarity · Inverted Index · PageRank</div>
     <div>
       <a href="/crawl">Crawl</a>
       <a href="/admin">Analytics</a>
+      <a href="/docs">Documents</a>
+      <a href="/history">History</a>
       <a href="/api/stats">API</a>
     </div>
   </footer>
@@ -104,7 +107,6 @@
     if (q) window.location = '/search?q=' + encodeURIComponent(q) + '&lucky=1';
   }
 
-  // Autocomplete
   const qInput = document.getElementById('q');
   const acBox  = document.getElementById('ac-dropdown');
   let acTimer;
@@ -117,15 +119,19 @@
       fetch('/api/suggest?q=' + encodeURIComponent(v))
         .then(r => r.json()).then(items => {
           if (!items.length) { acBox.classList.remove('open'); return; }
-          acBox.innerHTML = items.map(s => `
-            <div class="ac-item" onclick="selectSuggestion('${s.replace(/'/g,"\\'")}')">
+          acBox.innerHTML = items.map(item => {
+            const q   = item.query || item;
+            const cnt = item.count;
+            return `<div class="ac-item" onclick="selectSuggestion('${String(q).replace(/'/g,"\\'")}')">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
-              ${s}
-            </div>`).join('');
+              <span style="flex:1">${q}</span>
+              ${cnt ? `<span style="font-size:10px;color:var(--mid)">${cnt}×</span>` : ''}
+            </div>`;
+          }).join('');
           acBox.classList.add('open');
-        });
+        }).catch(() => {});
     }, 180);
   });
 
@@ -139,22 +145,24 @@
     if (!e.target.closest('.searchbar-wrap')) acBox.classList.remove('open');
   });
 
-  // Poll crawl status
+  qInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { acBox.classList.remove('open'); document.getElementById('home-form').submit(); }
+  });
+
+  {% if crawl_status and crawl_status.running %}
   (function pollCrawl() {
     const banner = document.getElementById('crawl-banner');
     const msg    = document.getElementById('crawl-msg');
-    if (!banner) return;
-    {% if crawl_status and crawl_status.running %}
     function tick() {
       fetch('/api/crawl-status')
-        .then(r => { if (!r.ok) throw new Error('not ok'); return r.json(); })
+        .then(r => r.json())
         .then(d => {
           if (msg) msg.textContent = d.message;
           if (d.running) {
             setTimeout(tick, 3000);
           } else {
-            banner.classList.add('done');
-            const sp = banner.querySelector('.spinner');
+            if (banner) banner.classList.add('done');
+            const sp = banner && banner.querySelector('.spinner');
             if (sp) sp.style.display = 'none';
             fetch('/api/stats').then(r => r.json()).then(s => {
               const dc = document.getElementById('doc-count');
@@ -166,13 +174,8 @@
         }).catch(() => setTimeout(tick, 5000));
     }
     setTimeout(tick, 3000);
-    {% endif %}
   })();
-
-  // Submit on Enter
-  qInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { acBox.classList.remove('open'); document.getElementById('home-form').submit(); }
-  });
+  {% endif %}
 </script>
 </body>
 </html>
