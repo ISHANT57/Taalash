@@ -436,6 +436,97 @@ def _proximity_score(query_terms: list, content: str) -> float:
 # Snippet extraction (passage retrieval)
 # ──────────────────────────────────────────────────────────────────────────
 
+def explain_rank(
+    query_terms: list,
+    index: dict,
+    idf: dict,
+    top_k: int = 10,
+    doc_lengths: dict = None,
+    avg_doc_len: float = None,
+    doc_content_map: dict = None,
+    title_terms_map: dict = None,
+    click_scores: dict = None,
+    phrase_terms: list = None,
+    total_docs: int = None,
+    base_query_terms: list = None,
+) -> tuple:
+    """
+    Same as rank() but also returns a per-signal breakdown dict.
+
+    Returns
+    -------
+    (ranked_list, signals_dict)
+      ranked_list  : [(doc_id, final_score), …]
+      signals_dict : {doc_id: {bm25_raw, bm25_norm, bm25_contrib,
+                                cosine_raw, cosine_norm, cosine_contrib,
+                                title_raw,  title_norm,  title_contrib,
+                                phrase_raw, phrase_norm, phrase_contrib,
+                                coverage, final}}
+    """
+    ranked = rank(
+        query_terms, index, idf,
+        top_k=top_k,
+        doc_lengths=doc_lengths,
+        avg_doc_len=avg_doc_len,
+        doc_content_map=doc_content_map,
+        title_terms_map=title_terms_map,
+        click_scores=click_scores,
+        phrase_terms=phrase_terms,
+        total_docs=total_docs,
+        base_query_terms=base_query_terms,
+    )
+
+    if not ranked:
+        return [], {}
+
+    doc_ids = [d for d, _ in ranked]
+    dl_map  = doc_lengths   or {}
+    avg_dl  = avg_doc_len   or 300.0
+    tt_map  = title_terms_map or {}
+    N       = total_docs or max((len(v) for v in index.values()), default=1)
+
+    bm25_raw   = _compute_bm25(query_terms, doc_ids, index, N, dl_map, avg_dl)
+    cosine_raw = _compute_cosine(query_terms, doc_ids, index, idf)
+    title_raw  = _compute_title(query_terms, doc_ids, tt_map)
+
+    phrase_matched: set = set()
+    if phrase_terms:
+        for phrase in phrase_terms:
+            for doc_id in doc_ids:
+                if _check_phrase(phrase, index, doc_id):
+                    phrase_matched.add(doc_id)
+    phrase_raw = _compute_phrase(doc_ids, phrase_matched)
+
+    bm25_n   = _normalise(bm25_raw)
+    cosine_n = _normalise(cosine_raw)
+    title_n  = _normalise(title_raw)
+    phrase_n = _normalise(phrase_raw)
+
+    cov_terms = base_query_terms if base_query_terms else query_terms
+    coverage  = _compute_coverage(cov_terms, doc_ids, index)
+
+    signals: dict = {}
+    for doc_id, final_score in ranked:
+        signals[doc_id] = {
+            'bm25_raw':       round(bm25_raw.get(doc_id, 0.0),    4),
+            'bm25_norm':      round(bm25_n.get(doc_id, 0.0),      4),
+            'bm25_contrib':   round(0.50 * bm25_n.get(doc_id, 0.0),   4),
+            'cosine_raw':     round(cosine_raw.get(doc_id, 0.0),  6),
+            'cosine_norm':    round(cosine_n.get(doc_id, 0.0),    4),
+            'cosine_contrib': round(0.15 * cosine_n.get(doc_id, 0.0), 4),
+            'title_raw':      round(title_raw.get(doc_id, 0.0),   4),
+            'title_norm':     round(title_n.get(doc_id, 0.0),     4),
+            'title_contrib':  round(0.25 * title_n.get(doc_id, 0.0),  4),
+            'phrase_raw':     round(phrase_raw.get(doc_id, 0.0),  4),
+            'phrase_norm':    round(phrase_n.get(doc_id, 0.0),    4),
+            'phrase_contrib': round(0.10 * phrase_n.get(doc_id, 0.0), 4),
+            'coverage':       round(coverage.get(doc_id, 0.0),    4),
+            'final':          round(final_score,                   4),
+        }
+
+    return ranked, signals
+
+
 def get_snippet(content: str, query_terms: list, length: int = 280) -> str:
     """
     Extract the highest query-term-density passage from stored content.

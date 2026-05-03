@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How It Works — IRSearch</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    /* ── Layout ── */
+    .viz-page   { max-width: 960px; margin: 0 auto; padding: 32px 20px 80px; }
+    .viz-title  { font-size: 28px; font-weight: 700; color: var(--dark); margin-bottom: 6px; }
+    .viz-sub    { font-size: 15px; color: var(--mid); margin-bottom: 40px; }
+    .section    { margin-bottom: 52px; }
+    .sec-title  { font-size: 17px; font-weight: 700; color: var(--dark); margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+    .sec-title svg { flex-shrink: 0; }
+    .sec-desc   { font-size: 13px; color: var(--mid); margin-bottom: 18px; }
+
+    /* ── Architecture pipeline ── */
+    .arch-pipe  { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding-bottom: 4px; }
+    .arch-stage { background: #fff; border: 1.5px solid var(--border); border-radius: 12px;
+                  padding: 16px 14px; flex: 1; min-width: 140px; position: relative; }
+    .arch-arrow { display: flex; align-items: center; padding: 0 6px; color: var(--light); flex-shrink: 0; }
+    .arch-stage-num { font-size: 10px; font-weight: 700; color: var(--mid); text-transform: uppercase;
+                      letter-spacing: .6px; margin-bottom: 6px; }
+    .arch-stage-name{ font-size: 14px; font-weight: 700; color: var(--dark); margin-bottom: 8px; }
+    .arch-stage-items { list-style: none; }
+    .arch-stage-items li { font-size: 11.5px; color: var(--mid); padding: 2px 0; display: flex; align-items: center; gap: 5px; }
+    .arch-stage-items li::before { content: '·'; color: var(--blue); font-size: 16px; line-height: 1; }
+    .arch-stage.blue  { border-color: #4285f4; background: #f0f5ff; }
+    .arch-stage.red   { border-color: #ea4335; background: #fff5f4; }
+    .arch-stage.green { border-color: #34a853; background: #f3fdf5; }
+    .arch-stage.gold  { border-color: #fbbc05; background: #fffdf0; }
+    .arch-stage.purple{ border-color: #9c27b0; background: #fdf5ff; }
+
+    /* ── Tracer ── */
+    .tracer-bar { display: flex; gap: 10px; margin-bottom: 20px; }
+    .tracer-bar input { flex: 1; }
+    .tracer-bar button { white-space: nowrap; }
+
+    .pipeline-steps { display: flex; flex-direction: column; gap: 0; }
+    .pipe-step  { display: flex; gap: 0; opacity: 0; transform: translateX(-10px);
+                  transition: opacity .3s, transform .3s; }
+    .pipe-step.visible { opacity: 1; transform: translateX(0); }
+    .pipe-line  { display: flex; flex-direction: column; align-items: center; width: 32px; flex-shrink: 0; }
+    .pipe-dot   { width: 14px; height: 14px; border-radius: 50%; border: 2px solid; flex-shrink: 0; margin-top: 3px; }
+    .pipe-vert  { width: 2px; flex: 1; min-height: 12px; }
+    .pipe-content { flex: 1; padding: 0 0 18px 14px; }
+    .pipe-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; }
+    .pipe-body  { font-size: 13px; color: var(--dark); background: var(--hover);
+                  border-radius: 8px; padding: 10px 14px; border: 1px solid var(--border); }
+    .pipe-body code { background: #e8eaf6; color: #3949ab; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    .token-chip { display: inline-block; background: #e8f0fe; color: #1a237e;
+                  border-radius: 4px; padding: 2px 7px; font-size: 12px; margin: 2px 3px 2px 0; font-family: monospace; }
+    .token-chip.stem  { background: #e8f5e9; color: #1b5e20; }
+    .token-chip.syn   { background: #fff3e0; color: #e65100; }
+    .token-chip.phrase{ background: #fce4ec; color: #880e4f; }
+    .token-chip.stop  { background: #f5f5f5; color: #9e9e9e; text-decoration: line-through; }
+    .timing-badge { display: inline-block; background: #e0f2f1; color: #004d40;
+                    border-radius: 20px; padding: 3px 10px; font-size: 12px; margin-left: 8px; }
+
+    /* ── Signal breakdown ── */
+    .breakdown-table { width: 100%; border-collapse: collapse; }
+    .breakdown-table th { font-size: 12px; font-weight: 600; color: var(--mid);
+                          padding: 6px 8px; text-align: left; border-bottom: 2px solid var(--border); }
+    .breakdown-table td { padding: 8px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    .rank-badge { display: inline-flex; align-items: center; justify-content: center;
+                  width: 22px; height: 22px; border-radius: 50%; background: var(--blue);
+                  color: #fff; font-size: 11px; font-weight: 700; flex-shrink: 0; }
+    .rank-badge.r2 { background: #34a853; }
+    .rank-badge.r3 { background: #fbbc05; color: var(--dark); }
+    .rank-badge.r4, .rank-badge.r5, .rank-badge.r6, .rank-badge.r7,
+    .rank-badge.r8, .rank-badge.r9, .rank-badge.r10 { background: var(--border); color: var(--mid); }
+    .bar-wrap { display: flex; height: 18px; border-radius: 4px; overflow: hidden; gap: 1px;
+                min-width: 200px; background: var(--hover); }
+    .bar-seg  { height: 100%; transition: width .5s ease; display: flex; align-items: center;
+                justify-content: center; font-size: 9px; font-weight: 600; color: rgba(255,255,255,.9);
+                overflow: hidden; white-space: nowrap; }
+    .bar-bm25   { background: #4285f4; }
+    .bar-cosine { background: #34a853; }
+    .bar-title  { background: #fbbc05; color: #333; }
+    .bar-phrase { background: #ea4335; }
+    .sig-legend { display: flex; gap: 14px; margin-bottom: 12px; flex-wrap: wrap; }
+    .sig-dot    { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+    .sig-item   { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--mid); }
+    .coverage-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+    .coverage-fill{ height: 100%; background: #34a853; transition: width .5s ease; border-radius: 3px; }
+    .score-num  { font-size: 13px; font-weight: 600; font-family: monospace; }
+
+    /* ── Index Explorer ── */
+    .explorer-bar { display: flex; gap: 10px; margin-bottom: 16px; }
+    .explorer-bar input { flex: 1; }
+    .explorer-result { background: var(--hover); border: 1px solid var(--border);
+                       border-radius: 12px; padding: 18px 20px; }
+    .term-header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+    .term-main   { font-size: 24px; font-weight: 700; color: var(--dark); }
+    .term-stemmed{ font-size: 14px; color: var(--mid); }
+    .term-stats  { display: flex; gap: 20px; margin-bottom: 16px; flex-wrap: wrap; }
+    .term-stat   { background: #fff; border: 1px solid var(--border); border-radius: 8px;
+                   padding: 10px 16px; }
+    .term-stat-label { font-size: 11px; color: var(--mid); text-transform: uppercase; letter-spacing: .5px; }
+    .term-stat-val   { font-size: 20px; font-weight: 700; color: var(--dark); font-family: monospace; }
+    .posting-table   { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .posting-table th{ font-size: 11px; color: var(--mid); padding: 6px 8px; text-align: left;
+                       border-bottom: 2px solid var(--border); }
+    .posting-table td{ padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    .tf-bar-wrap { width: 80px; height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; }
+    .tf-bar-fill { height: 100%; background: var(--blue); border-radius: 4px; }
+    .pos-chip    { display: inline-block; background: #f0f5ff; color: #1a73e8;
+                   border-radius: 3px; padding: 1px 5px; font-size: 11px; margin: 1px; font-family: monospace; }
+    .not-found   { text-align: center; padding: 28px; color: var(--mid); font-size: 14px; }
+
+    /* ── Stats cards ── */
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
+    .stat-card  { background: #fff; border: 1.5px solid var(--border); border-radius: 12px; padding: 18px 16px; }
+    .stat-card-val   { font-size: 28px; font-weight: 700; font-family: monospace; color: var(--dark); }
+    .stat-card-label { font-size: 12px; color: var(--mid); margin-top: 4px; }
+    .stat-card-icon  { font-size: 20px; margin-bottom: 8px; }
+    .stat-card.blue  { border-color: #4285f4; }
+    .stat-card.green { border-color: #34a853; }
+    .stat-card.yellow{ border-color: #fbbc05; }
+    .stat-card.red   { border-color: #ea4335; }
+
+    /* ── Formula card ── */
+    .formula-card { background: #f8f9fa; border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px; }
+    .formula-line { font-family: 'Courier New', monospace; font-size: 13.5px; color: var(--dark);
+                    margin-bottom: 10px; line-height: 1.8; }
+    .formula-line .w { color: var(--blue); font-weight: 700; }
+    .formula-line .sig { color: #e65100; }
+    .formula-line .boost { color: #2e7d32; }
+    .formula-line .comment { color: var(--mid); font-style: italic; }
+
+    /* ── Empty states ── */
+    .trace-empty { text-align: center; padding: 36px 20px; color: var(--mid); }
+    .trace-empty svg { opacity: .3; margin-bottom: 10px; }
+
+    /* ── Spinner ── */
+    .spin { width: 20px; height: 20px; border: 3px solid var(--border);
+            border-top-color: var(--blue); border-radius: 50%;
+            animation: spin .7s linear infinite; display: inline-block; vertical-align: middle; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+
+<nav class="page-nav">
+  <a href="/" class="nav-logo logo">
+    <span class="l1">I</span><span class="l2">R</span><span class="l3">S</span><span class="l4">e</span><span class="l5">a</span><span class="l6">r</span><span class="l7">c</span><span class="l8">h</span>
+  </a>
+  <a href="/"          class="nav-tab">Home</a>
+  <a href="/crawl"     class="nav-tab">Crawl</a>
+  <a href="/admin"     class="nav-tab">Analytics</a>
+  <a href="/visualize" class="nav-tab active">How It Works</a>
+</nav>
+
+<div class="viz-page">
+
+  <h1 class="viz-title">Under the Hood</h1>
+  <p class="viz-sub">A live interactive tour of every stage in the IRSearch pipeline — from raw query text to ranked results.</p>
+
+
+  <!-- ══════════════════════════════════════════════════════════
+       § 1  ARCHITECTURE DIAGRAM
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="sec-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4285f4" stroke-width="2">
+        <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>
+      </svg>
+      System Architecture
+    </div>
+    <p class="sec-desc">Every search passes through five stages. Hover a stage to see what it does.</p>
+
+    <div class="arch-pipe">
+
+      <div class="arch-stage blue">
+        <div class="arch-stage-num">Stage 1</div>
+        <div class="arch-stage-name">Query Input</div>
+        <ul class="arch-stage-items">
+          <li>Raw text from user</li>
+          <li>Phrase detection "…"</li>
+          <li>Spell check trigger</li>
+        </ul>
+      </div>
+
+      <div class="arch-arrow">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+        </svg>
+      </div>
+
+      <div class="arch-stage red">
+        <div class="arch-stage-num">Stage 2</div>
+        <div class="arch-stage-name">Query Processor</div>
+        <ul class="arch-stage-items">
+          <li>Spell correction</li>
+          <li>Tokenise + stopwords</li>
+          <li>Porter stemming</li>
+          <li>Synonym expansion</li>
+        </ul>
+      </div>
+
+      <div class="arch-arrow">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+        </svg>
+      </div>
+
+      <div class="arch-stage gold">
+        <div class="arch-stage-num">Stage 3</div>
+        <div class="arch-stage-name">Inverted Index</div>
+        <ul class="arch-stage-items">
+          <li>Term → posting list</li>
+          <li>TF + positions stored</li>
+          <li>Candidate doc set</li>
+          <li>Coverage pre-filter</li>
+        </ul>
+      </div>
+
+      <div class="arch-arrow">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+        </svg>
+      </div>
+
+      <div class="arch-stage green">
+        <div class="arch-stage-num">Stage 4</div>
+        <div class="arch-stage-name">Ranker</div>
+        <ul class="arch-stage-items">
+          <li>Robertson BM25</li>
+          <li>TF-IDF cosine</li>
+          <li>Title F1 signal</li>
+          <li>Phrase + proximity</li>
+          <li>Click re-ranking</li>
+        </ul>
+      </div>
+
+      <div class="arch-arrow">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+        </svg>
+      </div>
+
+      <div class="arch-stage purple">
+        <div class="arch-stage-num">Stage 5</div>
+        <div class="arch-stage-name">Results</div>
+        <ul class="arch-stage-items">
+          <li>Top-20 results</li>
+          <li>Snippet extraction</li>
+          <li>Deduplication</li>
+          <li>P/R evaluation</li>
+        </ul>
+      </div>
+
+    </div>
+  </div>
+
+
+  <!-- ══════════════════════════════════════════════════════════
+       § 2  RANKING FORMULA
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="sec-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ea4335" stroke-width="2">
+        <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
+      </svg>
+      Ranking Formula
+    </div>
+    <p class="sec-desc">All four signals are min-max normalised to [0,1] then combined. Boosts are multiplicative.</p>
+    <div class="formula-card">
+      <div class="formula-line">
+        <span class="comment"># Combined score (before boosts)</span>
+      </div>
+      <div class="formula-line">
+        score = <span class="w">0.50</span> × <span class="sig">BM25_norm</span>
+              + <span class="w">0.15</span> × <span class="sig">Cosine_norm</span>
+              + <span class="w">0.25</span> × <span class="sig">TitleF1_norm</span>
+              + <span class="w">0.10</span> × <span class="sig">Phrase_norm</span>
+      </div>
+      <div class="formula-line" style="margin-top:10px;">
+        <span class="comment"># Multiplicative boosts applied after combining</span>
+      </div>
+      <div class="formula-line">
+        score *= <span class="boost">(1 + 0.30 × proximity)</span>
+              &nbsp;&nbsp;<span class="comment"># terms within 20-token window</span>
+      </div>
+      <div class="formula-line">
+        score *= <span class="boost">(1 + 0.25 × log(1 + clicks))</span>
+              &nbsp;&nbsp;<span class="comment"># user-click re-ranking</span>
+      </div>
+      <div class="formula-line" style="margin-top:10px;">
+        <span class="comment"># BM25 (Robertson-Sparck Jones IDF, k₁=1.2, b=0.75)</span>
+      </div>
+      <div class="formula-line">
+        BM25(t,d) = IDF(t) × tf × (k₁+1) / (tf + k₁ × (1−b + b × |d|/avgdl))
+      </div>
+      <div class="formula-line">
+        IDF(t) = max(ε, log( (N−df+0.5) / (df+0.5) ))
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ══════════════════════════════════════════════════════════
+       § 3  LIVE QUERY PIPELINE TRACER
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="sec-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34a853" stroke-width="2">
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+      </svg>
+      Live Query Pipeline Tracer
+    </div>
+    <p class="sec-desc">Type any query and watch each processing stage execute with real values from your index.</p>
+
+    <div class="tracer-bar">
+      <input type="text" id="trace-input" placeholder="e.g. machine learning algorithms"
+             onkeydown="if(event.key==='Enter') traceQuery()">
+      <button class="btn-primary" onclick="traceQuery()" id="trace-btn">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="5 3 19 12 5 21 5 3"/>
+        </svg>
+        Trace
+      </button>
+    </div>
+
+    <div id="trace-output">
+      <div class="trace-empty">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" display="block" style="margin:0 auto 10px">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+        </svg>
+        Enter a query above to trace the full processing pipeline
+      </div>
+    </div>
+
+    <!-- Signal breakdown (shown after trace) -->
+    <div id="breakdown-section" style="display:none; margin-top:28px;">
+      <div class="sec-title" style="margin-bottom:4px;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9c27b0" stroke-width="2">
+          <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>
+        </svg>
+        Ranking Signal Breakdown
+        <span style="font-size:12px;font-weight:400;color:var(--mid);margin-left:4px;">(top results, normalised scores)</span>
+      </div>
+      <p class="sec-desc" style="margin-bottom:12px;">Width of each colour shows that signal's contribution to the final score.</p>
+
+      <div class="sig-legend">
+        <div class="sig-item"><div class="sig-dot" style="background:#4285f4"></div>BM25 (50%)</div>
+        <div class="sig-item"><div class="sig-dot" style="background:#34a853"></div>Cosine (15%)</div>
+        <div class="sig-item"><div class="sig-dot" style="background:#fbbc05"></div>Title F1 (25%)</div>
+        <div class="sig-item"><div class="sig-dot" style="background:#ea4335"></div>Phrase (10%)</div>
+      </div>
+
+      <table class="breakdown-table" id="breakdown-table">
+        <thead>
+          <tr>
+            <th style="width:28px;">#</th>
+            <th>Document</th>
+            <th style="width:220px;">Signal Breakdown</th>
+            <th style="width:70px;">Coverage</th>
+            <th style="width:60px;">Score</th>
+          </tr>
+        </thead>
+        <tbody id="breakdown-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+
+  <!-- ══════════════════════════════════════════════════════════
+       § 4  INVERTED INDEX EXPLORER
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="sec-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fbbc05" stroke-width="2">
+        <path d="M4 6h16M4 10h16M4 14h16M4 18h16"/>
+      </svg>
+      Inverted Index Explorer
+    </div>
+    <p class="sec-desc">
+      Type any word to inspect its posting list — the exact entry the engine reads during a search.
+      Stemming is applied automatically so "running" and "runs" both find the same index entry.
+    </p>
+
+    <div class="explorer-bar">
+      <input type="text" id="term-input" placeholder="e.g. machine, neural, retrieval"
+             onkeydown="if(event.key==='Enter') lookupTerm()">
+      <button class="btn-primary" onclick="lookupTerm()" id="term-btn">Look Up</button>
+    </div>
+
+    <div id="term-output"></div>
+  </div>
+
+
+  <!-- ══════════════════════════════════════════════════════════
+       § 5  LIVE INDEX STATISTICS
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="sec-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34a853" stroke-width="2">
+        <path d="M18 20V10M12 20V4M6 20v-6"/>
+      </svg>
+      Live Index Statistics
+    </div>
+    <p class="sec-desc">Real-time figures from the in-memory index loaded at startup.</p>
+
+    <div class="stats-grid" id="stats-grid">
+      <div class="stat-card blue">
+        <div class="stat-card-icon">📖</div>
+        <div class="stat-card-val" id="stat-vocab">—</div>
+        <div class="stat-card-label">Unique terms (vocabulary)</div>
+      </div>
+      <div class="stat-card green">
+        <div class="stat-card-icon">📄</div>
+        <div class="stat-card-val" id="stat-docs">—</div>
+        <div class="stat-card-label">Documents indexed</div>
+      </div>
+      <div class="stat-card yellow">
+        <div class="stat-card-icon">🔗</div>
+        <div class="stat-card-val" id="stat-postings">—</div>
+        <div class="stat-card-label">Total postings</div>
+      </div>
+      <div class="stat-card red">
+        <div class="stat-card-icon">📏</div>
+        <div class="stat-card-val" id="stat-avglen">—</div>
+        <div class="stat-card-label">Avg document length (tokens)</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-card-icon">🔍</div>
+        <div class="stat-card-val" id="stat-queries">—</div>
+        <div class="stat-card-label">Total queries logged</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-card-icon">👆</div>
+        <div class="stat-card-val" id="stat-clicks">—</div>
+        <div class="stat-card-label">Total clicks recorded</div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ══════════════════════════════════════════════════════════
+       § 6  HOW THE INDEX IS BUILT
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="section">
+    <div class="sec-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9c27b0" stroke-width="2">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+      </svg>
+      How the Index Is Built
+    </div>
+    <p class="sec-desc">Each document goes through the same pipeline as queries to ensure term alignment.</p>
+
+    <div class="arch-pipe">
+      <div class="arch-stage blue" style="min-width:120px;">
+        <div class="arch-stage-num">Step 1</div>
+        <div class="arch-stage-name">Crawl / Import</div>
+        <ul class="arch-stage-items">
+          <li>BFS web crawler</li>
+          <li>Wikipedia API</li>
+          <li>MD5 dedup</li>
+        </ul>
+      </div>
+      <div class="arch-arrow">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+        </svg>
+      </div>
+      <div class="arch-stage red" style="min-width:120px;">
+        <div class="arch-stage-num">Step 2</div>
+        <div class="arch-stage-name">Preprocess</div>
+        <ul class="arch-stage-items">
+          <li>Tokenise</li>
+          <li>Remove stopwords</li>
+          <li>Porter stem</li>
+        </ul>
+      </div>
+      <div class="arch-arrow">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+        </svg>
+      </div>
+      <div class="arch-stage gold" style="min-width:120px;">
+        <div class="arch-stage-num">Step 3</div>
+        <div class="arch-stage-name">Compute TF</div>
+        <ul class="arch-stage-items">
+          <li>Count positions</li>
+          <li>Normalise by length</li>
+          <li>Store positions[]</li>
+        </ul>
+      </div>
+      <div class="arch-arrow">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+        </svg>
+      </div>
+      <div class="arch-stage green" style="min-width:120px;">
+        <div class="arch-stage-num">Step 4</div>
+        <div class="arch-stage-name">Build Index</div>
+        <ul class="arch-stage-items">
+          <li>term → {doc_id: {tf, positions}}</li>
+          <li>Save to DB</li>
+          <li>Cache to JSON</li>
+        </ul>
+      </div>
+      <div class="arch-arrow">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+        </svg>
+      </div>
+      <div class="arch-stage purple" style="min-width:120px;">
+        <div class="arch-stage-num">Step 5</div>
+        <div class="arch-stage-name">Compute IDF</div>
+        <ul class="arch-stage-items">
+          <li>Robertson formula</li>
+          <li>Smoothed IDF</li>
+          <li>Loaded into memory</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /viz-page -->
+
+<footer class="site-footer">
+  <div>TF&#8209;IDF · Cosine Similarity · Inverted Index · BFS Crawler</div>
+  <div><a href="/">Home</a><a href="/admin">Analytics</a><a href="/crawl">Crawl</a></div>
+</footer>
+
+<script>
+/* ────────────────────────────────────────────────────
+   Load index stats on page load
+──────────────────────────────────────────────────── */
+async function loadStats() {
+  try {
+    const r = await fetch('/api/stats');
+    const d = await r.json();
+    const fmt = n => n >= 1000000 ? (n/1000000).toFixed(1)+'M' : n >= 1000 ? (n/1000).toFixed(1)+'k' : String(n);
+    document.getElementById('stat-vocab').textContent    = fmt(d.vocab_size    || 0);
+    document.getElementById('stat-docs').textContent     = fmt(d.doc_count     || 0);
+    document.getElementById('stat-postings').textContent = fmt(d.total_postings || 0);
+    document.getElementById('stat-avglen').textContent   = Math.round(d.avg_doc_length || 0);
+    document.getElementById('stat-queries').textContent  = fmt(d.query_count   || 0);
+    document.getElementById('stat-clicks').textContent   = fmt(d.click_count   || 0);
+  } catch(e) {}
+}
+loadStats();
+
+
+/* ────────────────────────────────────────────────────
+   Query Pipeline Tracer
+──────────────────────────────────────────────────── */
+async function traceQuery() {
+  const q = document.getElementById('trace-input').value.trim();
+  if (!q) return;
+
+  const btn = document.getElementById('trace-btn');
+  btn.innerHTML = '<span class="spin"></span> Tracing…';
+  btn.disabled = true;
+
+  document.getElementById('trace-output').innerHTML = '<div style="padding:20px;text-align:center;"><span class="spin"></span></div>';
+  document.getElementById('breakdown-section').style.display = 'none';
+
+  try {
+    const r = await fetch('/api/query-trace?q=' + encodeURIComponent(q));
+    const d = await r.json();
+    renderPipeline(d);
+    if (d.results && d.results.length > 0) renderBreakdown(d.results);
+  } catch(e) {
+    document.getElementById('trace-output').innerHTML = '<div class="not-found">Error fetching trace. Is the server running?</div>';
+  }
+
+  btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="5 3 19 12 5 21 5 3"/></svg> Trace';
+  btn.disabled = false;
+}
+
+
+function chip(text, cls='') {
+  return `<span class="token-chip ${cls}">${text}</span>`;
+}
+
+function renderPipeline(d) {
+  const steps = [];
+
+  // Step 1: Raw Input
+  steps.push({
+    color: '#4285f4',
+    label: 'Step 1 — Raw Input',
+    html: `<strong>Query:</strong> "<em>${escHtml(d.raw)}</em>"
+           ${d.was_corrected ? `<br><span style="color:#ea4335;font-size:12px;">⚠ Spell corrected → "<em>${escHtml(d.corrected)}</em>"</span>` : ''}`
+  });
+
+  // Step 2: Phrase Detection
+  const hasPhrase = d.phrases && d.phrases.length > 0;
+  steps.push({
+    color: '#ea4335',
+    label: 'Step 2 — Phrase Detection',
+    html: hasPhrase
+      ? `Found ${d.phrases.length} quoted phrase(s): ${d.phrases.map(p=>`<span class="token-chip phrase">"${escHtml(p)}"</span>`).join(' ')}`
+      : 'No quoted phrases detected. All terms treated as free keywords.'
+  });
+
+  // Step 3: Tokenisation
+  const tokens = d.raw_tokens || [];
+  steps.push({
+    color: '#fbbc05',
+    label: 'Step 3 — Tokenise',
+    html: `Split into ${tokens.length} token(s): ${tokens.map(t=>chip(t)).join(' ')}`
+  });
+
+  // Step 4: Stemming
+  const base = d.base_terms || [];
+  steps.push({
+    color: '#34a853',
+    label: 'Step 4 — Stopwords + Porter Stemming',
+    html: base.length
+      ? `${base.length} term(s) after processing: ${base.map(t=>chip(t,'stem')).join(' ')}
+         <br><small style="color:var(--mid)">Common words (stopwords) removed; remaining words reduced to their root form.</small>`
+      : '<em style="color:var(--mid)">All tokens were stopwords — no terms remain.</em>'
+  });
+
+  // Step 5: Synonym Expansion
+  const expanded = d.expanded || [];
+  steps.push({
+    color: '#9c27b0',
+    label: 'Step 5 — Synonym Expansion',
+    html: expanded.length
+      ? `Added ${expanded.length} synonym(s): ${expanded.map(t=>chip(t,'syn')).join(' ')}
+         <br><small style="color:var(--mid)">Expands recall by finding more relevant documents.</small>`
+      : 'No synonyms added for this query.'
+  });
+
+  // Step 6: Index Lookup
+  steps.push({
+    color: '#ff6f00',
+    label: 'Step 6 — Index Lookup',
+    html: `<strong>${d.candidates}</strong> candidate documents found across all query terms.
+           <br><small style="color:var(--mid)">Each term's posting list is fetched; union of all doc_ids forms the candidate set.</small>
+           ${d.timing ? `<span class="timing-badge">⚡ ${d.timing.processing_ms}ms preprocessing + ${d.timing.ranking_ms}ms ranking</span>` : ''}`
+  });
+
+  // Step 7: Ranking
+  const nResults = d.results ? d.results.filter(r=>r.final_score > 0).length : 0;
+  steps.push({
+    color: '#1a73e8',
+    label: 'Step 7 — Score + Rank',
+    html: `<strong>${nResults}</strong> result(s) passed coverage filter and scored > 0.
+           <br><small style="color:var(--mid)">BM25 + Cosine + Title F1 + Phrase signals combined, then sorted descending.</small>`
+  });
+
+  const colors = ['#4285f4','#ea4335','#fbbc05','#34a853','#9c27b0','#ff6f00','#1a73e8'];
+  const out = document.getElementById('trace-output');
+  out.innerHTML = '<div class="pipeline-steps" id="pipe-steps"></div>';
+  const container = document.getElementById('pipe-steps');
+
+  steps.forEach((s, i) => {
+    const isLast = i === steps.length - 1;
+    const el = document.createElement('div');
+    el.className = 'pipe-step';
+    el.innerHTML = `
+      <div class="pipe-line">
+        <div class="pipe-dot" style="border-color:${colors[i]};background:${colors[i]}22;"></div>
+        ${!isLast ? `<div class="pipe-vert" style="background:${colors[i]}44;"></div>` : ''}
+      </div>
+      <div class="pipe-content">
+        <div class="pipe-label" style="color:${colors[i]}">${s.label}</div>
+        <div class="pipe-body">${s.html}</div>
+      </div>`;
+    container.appendChild(el);
+    setTimeout(() => el.classList.add('visible'), i * 120);
+  });
+}
+
+
+function renderBreakdown(results) {
+  const sec = document.getElementById('breakdown-section');
+  sec.style.display = 'block';
+  const tbody = document.getElementById('breakdown-body');
+  tbody.innerHTML = '';
+
+  results.slice(0, 8).forEach((res, i) => {
+    const s = res.signals || {};
+    const bm   = s.bm25_contrib   || 0;
+    const cos  = s.cosine_contrib || 0;
+    const tit  = s.title_contrib  || 0;
+    const phr  = s.phrase_contrib || 0;
+    const total = bm + cos + tit + phr || 0.001;
+    const pct = v => Math.round(100 * v / total);
+
+    const rankCls = i < 3 ? `r${i+1}` : 'r4';
+    const shortTitle = res.title.length > 45 ? res.title.slice(0,45)+'…' : res.title;
+    const cov = s.coverage !== undefined ? s.coverage : 1;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><span class="rank-badge ${rankCls}">${res.rank}</span></td>
+      <td>
+        <a href="${escHtml(res.url)}" target="_blank" style="color:var(--link);font-size:13px;">${escHtml(shortTitle)}</a>
+      </td>
+      <td>
+        <div class="bar-wrap">
+          <div class="bar-seg bar-bm25"   style="width:${pct(bm)}%"   title="BM25 ${bm.toFixed(3)}"  >${bm>0.03?bm.toFixed(2):''}</div>
+          <div class="bar-seg bar-cosine" style="width:${pct(cos)}%"  title="Cosine ${cos.toFixed(3)}">${cos>0.02?cos.toFixed(2):''}</div>
+          <div class="bar-seg bar-title"  style="width:${pct(tit)}%"  title="Title ${tit.toFixed(3)}" >${tit>0.03?tit.toFixed(2):''}</div>
+          <div class="bar-seg bar-phrase" style="width:${pct(phr)}%"  title="Phrase ${phr.toFixed(3)}">${phr>0.02?phr.toFixed(2):''}</div>
+        </div>
+      </td>
+      <td>
+        <div class="coverage-bar"><div class="coverage-fill" style="width:${Math.round(cov*100)}%"></div></div>
+        <div style="font-size:11px;color:var(--mid);margin-top:2px;">${Math.round(cov*100)}%</div>
+      </td>
+      <td><span class="score-num">${res.final_score.toFixed(3)}</span></td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+
+/* ────────────────────────────────────────────────────
+   Inverted Index Explorer
+──────────────────────────────────────────────────── */
+async function lookupTerm() {
+  const t = document.getElementById('term-input').value.trim();
+  if (!t) return;
+
+  const btn = document.getElementById('term-btn');
+  btn.innerHTML = '<span class="spin"></span>';
+  btn.disabled = true;
+
+  document.getElementById('term-output').innerHTML = '<div style="padding:16px;"><span class="spin"></span></div>';
+
+  try {
+    const r = await fetch('/api/term-info?term=' + encodeURIComponent(t));
+    const d = await r.json();
+    renderTermInfo(d);
+  } catch(e) {
+    document.getElementById('term-output').innerHTML = '<div class="not-found">Server error.</div>';
+  }
+
+  btn.textContent = 'Look Up';
+  btn.disabled = false;
+}
+
+
+function renderTermInfo(d) {
+  const out = document.getElementById('term-output');
+  if (!d.found) {
+    out.innerHTML = `<div class="explorer-result not-found">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="opacity:.3;margin-bottom:8px">
+        <circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>
+      </svg>
+      <div>Term <code style="background:#f5f5f5;padding:2px 6px;border-radius:3px;">"${escHtml(d.term)}"</code> (stemmed: <code>${escHtml(d.stemmed)}</code>) is not in the index.</div>
+      <div style="margin-top:6px;font-size:12px;">It may be a stopword or a very rare term added to no document.</div>
+    </div>`;
+    return;
+  }
+
+  const maxTF = Math.max(...(d.top_docs||[]).map(x=>x.tf_norm), 0.001);
+
+  let rows = '';
+  (d.top_docs || []).forEach(doc => {
+    const barW = Math.round(100 * doc.tf_norm / maxTF);
+    const posChips = (doc.first_positions||[]).map(p=>`<span class="pos-chip">${p}</span>`).join('');
+    rows += `<tr>
+      <td><a href="${escHtml(doc.url)}" target="_blank" style="color:var(--link);font-size:13px;">${escHtml(doc.title.length>55?doc.title.slice(0,55)+'…':doc.title)}</a></td>
+      <td>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <div class="tf-bar-wrap"><div class="tf-bar-fill" style="width:${barW}%"></div></div>
+          <span style="font-size:12px;font-family:monospace;">${doc.tf_norm.toFixed(5)}</span>
+        </div>
+      </td>
+      <td style="font-size:12px;color:var(--mid);">${doc.positions_count}</td>
+      <td>${posChips}${doc.positions_count>6?`<span style="color:var(--mid);font-size:11px;">+${doc.positions_count-6}</span>`:''}</td>
+    </tr>`;
+  });
+
+  out.innerHTML = `<div class="explorer-result">
+    <div class="term-header">
+      <div class="term-main">${escHtml(d.term)}</div>
+      ${d.term !== d.stemmed ? `<div class="term-stemmed">→ stemmed: <code>${escHtml(d.stemmed)}</code></div>` : ''}
+    </div>
+    <div class="term-stats">
+      <div class="term-stat">
+        <div class="term-stat-label">Document Frequency</div>
+        <div class="term-stat-val">${d.df}</div>
+        <div style="font-size:11px;color:var(--mid);margin-top:2px;">of ${d.total_docs} docs (${d.pct_coverage}%)</div>
+      </div>
+      <div class="term-stat">
+        <div class="term-stat-label">BM25 IDF (Robertson)</div>
+        <div class="term-stat-val">${d.idf_robertson}</div>
+        <div style="font-size:11px;color:var(--mid);margin-top:2px;">log((N−df+0.5)/(df+0.5))</div>
+      </div>
+      <div class="term-stat">
+        <div class="term-stat-label">Smoothed IDF</div>
+        <div class="term-stat-val">${d.idf_smoothed}</div>
+        <div style="font-size:11px;color:var(--mid);margin-top:2px;">used for cosine similarity</div>
+      </div>
+    </div>
+    ${rows ? `
+    <table class="posting-table">
+      <thead><tr>
+        <th>Document</th>
+        <th style="width:160px;">Normalised TF</th>
+        <th style="width:70px;">Occurrences</th>
+        <th>First positions</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>` : ''}
+  </div>`;
+}
+
+
+function escHtml(s) {
+  return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+</script>
+</body>
+</html>

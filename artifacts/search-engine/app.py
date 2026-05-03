@@ -39,7 +39,7 @@ from query.query_processor import (
     get_click_scores, get_suggestions,
     log_click, log_query, process_query,
 )
-from query.ranker import get_snippet, rank
+from query.ranker import get_snippet, rank, explain_rank
 from evaluation.logger  import get_recent_queries, get_stats, get_top_queries, get_zero_result_queries
 from evaluation.metrics import add_relevant_doc, evaluate_query, run_batch_evaluation
 
@@ -492,6 +492,169 @@ def api_mark_relevant():
     data = request.get_json(force=True)
     add_relevant_doc(data.get('query', ''), data.get('doc_id'))
     return jsonify({'status': 'ok'})
+
+
+@app.route('/visualize')
+def visualize():
+    return render_template('visualize.html')
+
+
+@app.route('/api/query-trace')
+def api_query_trace():
+    """
+    Full pipeline trace for a query.
+    Returns tokenization steps, synonym expansions, candidate count,
+    and per-signal scores for each ranked result.
+    """
+    import time as _time
+    raw_query = request.args.get('q', '').strip()
+    if not raw_query:
+        return jsonify({'error': 'No query provided'}), 400
+
+    t0        = _time.time()
+    processed = process_query(
+        raw_query,
+        vocabulary=_vocabulary,
+        index=_index,
+        correct_spelling=True,
+        use_synonyms=True,
+    )
+    t_proc = _time.time() - t0
+
+    click_scores = get_click_scores(raw_query)
+
+    t1 = _time.time()
+    ranked, signals = explain_rank(
+        processed['terms'], _index, _idf,
+        top_k=10,
+        doc_lengths=_doc_lengths,
+        avg_doc_len=_avg_doc_len,
+        doc_content_map=_doc_content_map,
+        title_terms_map=_title_terms_map,
+        click_scores=click_scores,
+        phrase_terms=processed.get('phrases'),
+        total_docs=_doc_count,
+        base_query_terms=processed.get('base_terms'),
+    )
+    t_rank = _time.time() - t1
+
+    # Count unique candidate docs (before ranking filters)
+    candidates: set = set()
+    for t in processed['terms']:
+        if t in _index:
+            candidates.update(_index[t].keys())
+
+    # Hydrate top results with titles
+    results = []
+    if ranked:
+        conn = get_connection()
+        c    = conn.cursor()
+        for i, (doc_id, score) in enumerate(ranked):
+            if score <= 0:
+                continue
+            c.execute(
+                'SELECT doc_id, url, title FROM documents WHERE doc_id = %s',
+                (doc_id,),
+            )
+            row = c.fetchone()
+            if row:
+                results.append({
+                    'rank':        i + 1,
+                    'doc_id':      doc_id,
+                    'title':       row['title'],
+                    'url':         row['url'],
+                    'final_score': round(score, 4),
+                    'signals':     signals.get(doc_id, {}),
+                })
+        conn.close()
+
+    return jsonify({
+        'raw':           raw_query,
+        'corrected':     processed.get('corrected'),
+        'was_corrected': processed.get('was_corrected', False),
+        'raw_tokens':    raw_query.lower().split(),
+        'base_terms':    processed.get('base_terms', []),
+        'expanded':      processed.get('expanded', []),
+        'phrases':       processed.get('raw_phrases', []),
+        'candidates':    len(candidates),
+        'results':       results,
+        'timing': {
+            'processing_ms': round(t_proc * 1000, 1),
+            'ranking_ms':    round(t_rank * 1000, 1),
+        },
+    })
+
+
+@app.route('/api/term-info')
+def api_term_info():
+    """
+    Inverted index lookup for a single term.
+    Returns DF, IDF values, and the top-8 posting list entries.
+    """
+    import math as _math
+    raw_term = request.args.get('term', '').strip().lower()
+    if not raw_term:
+        return jsonify({'error': 'No term provided'}), 400
+
+    from indexing.preprocessing import preprocess
+    from indexing.tokenizer     import tokenize
+
+    stems = preprocess(tokenize(raw_term))
+    stemmed = stems[0] if stems else raw_term
+
+    if stemmed not in _index:
+        return jsonify({
+            'term':    raw_term,
+            'stemmed': stemmed,
+            'found':   False,
+            'df':      0,
+        })
+
+    posting = _index[stemmed]
+    df      = len(posting)
+    N       = max(1, _doc_count)
+    idf_robertson = max(1e-9, _math.log((N - df + 0.5) / (df + 0.5)))
+    idf_smoothed  = _idf.get(stemmed, 0.0)
+
+    top_doc_ids = sorted(
+        posting.keys(),
+        key=lambda d: posting[d]['tf'],
+        reverse=True,
+    )[:8]
+
+    top_docs = []
+    if top_doc_ids:
+        conn = get_connection()
+        c    = conn.cursor()
+        for doc_id in top_doc_ids:
+            c.execute(
+                'SELECT doc_id, url, title FROM documents WHERE doc_id = %s',
+                (doc_id,),
+            )
+            row = c.fetchone()
+            if row:
+                pos = posting[doc_id].get('positions', [])
+                top_docs.append({
+                    'doc_id':          doc_id,
+                    'title':           row['title'],
+                    'url':             row['url'],
+                    'tf_norm':         round(posting[doc_id]['tf'], 5),
+                    'positions_count': len(pos),
+                    'first_positions': pos[:6],
+                })
+        conn.close()
+
+    return jsonify({
+        'term':          raw_term,
+        'stemmed':       stemmed,
+        'found':         True,
+        'df':            df,
+        'total_docs':    _doc_count,
+        'pct_coverage':  round(100 * df / max(1, _doc_count), 1),
+        'idf_robertson': round(idf_robertson, 4),
+        'idf_smoothed':  round(idf_smoothed,  4),
+        'top_docs':      top_docs,
+    })
 
 
 @app.route('/api/stats')
