@@ -1,0 +1,17 @@
+kind = "web"
+previewPath = "/"
+title = "TAALASH Search Engine"
+version = "1.0.0"
+id = "sEarch3ngineTA4LASH01"
+
+[[services]]
+localPort = 5000
+name = "Search Engine"
+paths = ["/"]
+
+[services.env]
+PORT = "5000"
+BASE_PATH = "/"
+
+[services.development]
+run = "pnpm --filter @workspace/search-engine run dev"
