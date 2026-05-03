@@ -284,6 +284,48 @@ def index():
     return render_template('index.html', stats=get_stats(), crawl_status=_crawl_status)
 
 
+def _get_related_queries(current_query: str, limit: int = 6) -> list:
+    """
+    Return popular past queries to suggest on the no-results page.
+    Prefers queries that share a token with the current query.
+    Falls back to a curated list of index-friendly IR/ML queries.
+    """
+    _FALLBACK = [
+        'machine learning', 'information retrieval', 'inverted index',
+        'pagerank algorithm', 'natural language processing', 'neural network',
+        'deep learning', 'tf-idf', 'web crawler', 'search engine',
+    ]
+    try:
+        conn = get_connection()
+        c    = conn.cursor()
+        c.execute(
+            '''SELECT query, COUNT(*) AS cnt
+               FROM query_log
+               WHERE result_count > 0
+                 AND LOWER(query) != LOWER(%s)
+               GROUP BY query
+               ORDER BY cnt DESC, MAX(created_at) DESC
+               LIMIT 40''',
+            (current_query,),
+        )
+        rows = c.fetchall()
+        conn.close()
+        if not rows:
+            return _FALLBACK[:limit]
+        cur_words = set(current_query.lower().split())
+        scored = sorted(
+            rows,
+            key=lambda r: (
+                len(cur_words & set(r['query'].lower().split())),
+                r['cnt'],
+            ),
+            reverse=True,
+        )
+        return [r['query'] for r in scored[:limit]]
+    except Exception:
+        return _FALLBACK[:limit]
+
+
 @app.route('/search')
 def search():
     raw_query = request.args.get('q', '').strip()
@@ -370,7 +412,7 @@ def search():
                     'doc_id':      row['doc_id'],
                     'url':         row['url'],
                     'title':       row['title'],
-                    'snippet':     get_snippet(row['content'], processed['base_terms']),
+                    'snippet':     get_snippet(row['content'], processed['base_terms'] or processed.get('terms', [])),
                     'score':       round(score, 4),
                     'in_title':    in_title,
                     'click_boost': click_boost,
@@ -380,6 +422,9 @@ def search():
 
     query_id     = log_query(raw_query, len(results))
     eval_metrics = evaluate_query(raw_query, doc_ids)
+
+    # Only fetch related queries when nothing was found (avoid extra DB hit normally)
+    related_queries = _get_related_queries(raw_query) if not results else []
 
     return render_template(
         'results.html',
@@ -392,9 +437,11 @@ def search():
         query_id=query_id,
         eval_metrics=eval_metrics,
         query_terms=processed['base_terms'],
+        all_terms=processed.get('terms', []),
         expanded_terms=processed.get('expanded', []),
         raw_phrases=processed.get('raw_phrases', []),
         is_phrase_mode=processed.get('is_phrase_mode', False),
+        related_queries=related_queries,
     )
 
 

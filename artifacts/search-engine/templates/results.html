@@ -232,31 +232,67 @@
   {% else %}
   <!-- ═══════════ NO RESULTS ═══════════ -->
   <div class="no-results">
+
     <div class="no-results-icon">
-      <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#dadce0" stroke-width="1.2">
+      <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#dadce0" stroke-width="1.2">
         <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
         <line x1="8" y1="11" x2="14" y2="11"/>
       </svg>
     </div>
-    <h2>No results for &ldquo;{{ query }}&rdquo;</h2>
+
+    <!-- "Did you mean?" — shown prominently when a correction is available -->
+    {% if was_corrected %}
+    <div style="margin-bottom:18px;font-size:16px">
+      Did you mean:&nbsp;
+      <a href="/search?q={{ corrected | urlencode }}"
+         style="color:var(--result-title);font-style:italic;font-weight:500">{{ corrected }}</a>?
+    </div>
+    {% endif %}
+
+    <h2>No relevant results for &ldquo;{{ query }}&rdquo;</h2>
+
     {% if is_phrase_mode %}
-    <p>No documents contain the exact phrase{% for p in raw_phrases %} <strong>"{{ p }}"</strong>{% endfor %}.</p>
-    <p style="margin-top:8px">Try removing the quotes to search for individual words.</p>
+    <p style="margin-top:8px">
+      No documents contain the exact phrase
+      {% for p in raw_phrases %}<strong>"{{ p }}"</strong>{% if not loop.last %}, {% endif %}{% endfor %}.
+      Try <a href="/search?q={{ query | urlencode }}&no_autophr=1">removing the quotes</a> to match individual words.
+    </p>
     {% else %}
-    <p>
-      <strong>"{{ query }}"</strong> didn't match any documents in the current index.
-      The index covers Wikipedia articles on information retrieval, machine learning, and CS topics.
+    <p style="margin-top:8px;color:var(--text-mid)">
+      <strong style="color:var(--text-dark)">"{{ query }}"</strong> didn't match any
+      documents in the current index.
+      The index covers Wikipedia articles on information retrieval,
+      machine learning, and related CS topics.
     </p>
     {% endif %}
-    <ul class="no-results-tips">
-      <li>Check spelling or try different keywords</li>
-      {% if is_phrase_mode %}<li>Remove quotes for broader matching</li>{% endif %}
+
+    <!-- Related searches — chips linking to queries that do return results -->
+    {% if related_queries %}
+    <div style="margin-top:26px">
+      <p style="font-size:13px;font-weight:600;color:var(--text-mid);margin-bottom:10px;
+                letter-spacing:.3px;text-transform:uppercase;font-size:11px">
+        Searches related to &ldquo;{{ query }}&rdquo;
+      </p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        {% for rq in related_queries %}
+        <a href="/search?q={{ rq | urlencode }}" class="related-chip">{{ rq }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Actionable tips -->
+    <ul class="no-results-tips" style="margin-top:24px">
+      <li>Check spelling or try broader keywords</li>
+      {% if is_phrase_mode %}
+      <li><a href="/search?q={{ query | urlencode }}&no_autophr=1">Remove quotes</a> for individual-word matching</li>
+      {% endif %}
       {% if was_corrected %}
-      <li><a href="/search?q={{ query | urlencode }}&nocorrect=1">Search for the original: <em>{{ query }}</em></a></li>
+      <li><a href="/search?q={{ query | urlencode }}&nocorrect=1">Search for original: <em>{{ query }}</em></a></li>
       {% endif %}
       <li><a href="/crawl">Crawl new URLs</a> to add this topic to the index</li>
-      <li><a href="/">Return to home</a> and try a different query</li>
     </ul>
+
   </div>
   {% endif %}
 
@@ -331,47 +367,55 @@
       </svg>
       Query Pipeline
     </h3>
+
+    <!-- 1. Original input — always shown -->
     <div class="pipeline-row">
       <span class="pipe-label">Input</span>
       <span class="pipe-val">{{ query }}</span>
     </div>
-    {% if was_auto_phrased %}
-    <div class="pipeline-row">
-      <span class="pipe-label">Auto-phrase</span>
-      <span class="pipe-val" style="color:var(--blue)">{{ auto_phrased }}</span>
-    </div>
-    {% endif %}
+
+    <!-- 2. Spell correction — only when the query changed -->
     {% if was_corrected %}
     <div class="pipeline-row">
       <span class="pipe-label">Corrected</span>
-      <span class="pipe-val corrected-val">{{ corrected }}</span>
+      <span class="pipe-val corrected-val">
+        {{ corrected }}
+        <a href="/search?q={{ query | urlencode }}&nocorrect=1"
+           style="font-size:10px;color:var(--text-mid);margin-left:4px"
+           title="Search original instead">undo</a>
+      </span>
     </div>
     {% endif %}
+
+    <!-- 3. Phrase detection — only when active (include auto note) -->
+    {% if is_phrase_mode %}
     <div class="pipeline-row">
-      <span class="pipe-label">Stemmed</span>
-      <span class="pipe-val">{{ query_terms | join(', ') if query_terms else '—' }}</span>
+      <span class="pipe-label">
+        Phrase{% if was_auto_phrased %}&thinsp;<span style="font-weight:400;opacity:.7;font-size:10px">(auto)</span>{% endif %}
+      </span>
+      <span class="pipe-val phrase-val">{% for p in raw_phrases %}"{{ p }}"{% if not loop.last %}, {% endif %}{% endfor %}</span>
     </div>
+    {% endif %}
+
+    <!-- 4. Indexed terms — only when they differ meaningfully from raw input -->
+    {% set display_terms = query_terms if query_terms else all_terms %}
+    {% if display_terms %}
+    <div class="pipeline-row">
+      <span class="pipe-label">Indexed as</span>
+      <span class="pipe-val" style="color:var(--text-mid);font-size:11px;font-family:'Inter',monospace">{{ display_terms | join(', ') }}</span>
+    </div>
+    {% endif %}
+
+    <!-- 5. Synonym expansion — only when synonyms were added -->
     {% if expanded_terms %}
     <div class="pipeline-row">
       <span class="pipe-label">Synonyms</span>
       <span class="pipe-val expansion-val">+{{ expanded_terms | join(', ') }}</span>
     </div>
     {% endif %}
-    {% if is_phrase_mode %}
-    <div class="pipeline-row">
-      <span class="pipe-label">Phrase</span>
-      <span class="pipe-val phrase-val">{% for p in raw_phrases %}"{{ p }}"{% if not loop.last %}, {% endif %}{% endfor %}</span>
-    </div>
-    {% endif %}
-    <div class="pipeline-row">
-      <span class="pipe-label">Model</span>
-      <span class="pipe-val">BM25 + Cosine</span>
-    </div>
-    <div class="pipeline-row">
-      <span class="pipe-label">Signals</span>
-      <span class="pipe-val">BM25 · Field · Cosine · Prox · Phrase · Click</span>
-    </div>
-    <div class="pipeline-row">
+
+    <!-- 6. Result count — always shown last -->
+    <div class="pipeline-row" style="border-top:1px solid var(--border);margin-top:6px;padding-top:6px">
       <span class="pipe-label">Results</span>
       <span class="pipe-val"><strong>{{ results | length }}</strong></span>
     </div>

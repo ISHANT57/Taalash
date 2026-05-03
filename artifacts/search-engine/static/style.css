@@ -584,6 +584,25 @@ mark {
 .page-btn:hover { background: var(--bg); text-decoration: underline; }
 .page-btn.current { color: #8b1414; pointer-events: none; }
 
+/* ── Related search chips (no-results page) ─────────── */
+.related-chip {
+  display: inline-flex; align-items: center;
+  padding: 7px 16px;
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  font-size: 13px; font-weight: 400;
+  color: var(--result-title);
+  text-decoration: none;
+  transition: background .15s, border-color .15s, box-shadow .15s;
+  white-space: nowrap;
+}
+.related-chip:hover {
+  background: #f0f4ff;
+  border-color: #a8c0ff;
+  box-shadow: var(--shadow-xs);
+}
+
 /* ── No results ──────────────────────────────────────── */
 .no-results { padding: 52px 0; }
 .no-results-icon { margin-bottom: 22px; }

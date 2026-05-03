@@ -489,47 +489,72 @@ def _proximity_score(query_terms: list, content: str) -> float:
 # Explain (returns per-signal breakdown alongside ranked list)
 # ──────────────────────────────────────────────────────────────────────────
 
+# Strip everything up to and including "From Wikipedia, the free encyclopedia"
+# which is the universal boundary marker in all stored Wikipedia pages.
+# Using a single-target pattern avoids stopping prematurely at "Jump to content".
+_WIKI_BOILERPLATE_RE = re.compile(
+    r'^.*?from\s+wikipedia[,\s]+the\s+free\s+encyclopedia',
+    re.IGNORECASE | re.DOTALL,
+)
+_WIKI_NOISE_RE = re.compile(r'\[\s*(?:edit|citation needed|\d+)\s*\]|\s{3,}', re.IGNORECASE)
+
+
 def get_snippet(content: str, query_terms: list, window: int = 40) -> str:
     """
-    Extract the best passage from content that contains the most query terms.
-    Returns a ~window-word snippet with query terms preserved for highlighting.
+    Extract the most relevant sentence from content for the given query terms.
 
-    IR concept: passage retrieval — find the sentence/window most densely
-    packed with query terms; this is the relevance evidence the user sees.
+    Algorithm:
+      1. Strip Wikipedia navigation boilerplate (nav menus, "From Wikipedia…")
+      2. Split into sentences
+      3. Score each sentence: hits + density × 5  (balances count vs. density)
+      4. Return the best sentence, cleanly truncated to ≤ 260 chars
+
+    IR concept: passage retrieval — find the sentence most densely packed
+    with query terms; this is the relevance evidence the user sees.
     """
-    if not content or not query_terms:
-        return (content or '')[:300]
-
-    words     = content.split()
-    n         = len(words)
-    if n == 0:
+    if not content:
         return ''
 
-    term_set  = set(query_terms)
-    half      = window // 2
+    # ── 1. Strip boilerplate ──────────────────────────────────────────────
+    clean = _WIKI_BOILERPLATE_RE.sub('', content).strip()
+    if not clean:
+        clean = content
+    clean = _WIKI_NOISE_RE.sub(' ', clean).strip()
 
-    # Find the word position that maximises query-term density in a ±half window
-    best_pos  = 0
-    best_hits = -1
-    for i, w in enumerate(words):
-        if w.lower() in term_set:
-            lo   = max(0, i - half)
-            hi   = min(n, i + half)
-            hits = sum(1 for ww in words[lo:hi] if ww.lower() in term_set)
-            if hits > best_hits:
-                best_hits = hits
-                best_pos  = i
+    # ── 2. Sentence split ─────────────────────────────────────────────────
+    sentences = re.split(r'(?<=[.!?])\s+', clean)
+    sentences = [s.strip() for s in sentences if len(s.strip()) > 40]
 
-    lo      = max(0, best_pos - half)
-    hi      = min(n, best_pos + half)
-    snippet = ' '.join(words[lo:hi])
+    if not sentences:
+        return clean[:260] + ('…' if len(clean) > 260 else '')
 
-    if lo > 0:
-        snippet = '… ' + snippet
-    if hi < n:
-        snippet = snippet + ' …'
+    if not query_terms:
+        s = sentences[0]
+        return (s[:257] + '…') if len(s) > 260 else s
 
-    return snippet
+    # ── 3. Score by query-term density ───────────────────────────────────
+    term_set   = {t.lower() for t in query_terms}
+    best_sent  = sentences[0]
+    best_score = -1.0
+
+    for sent in sentences[:80]:
+        words   = sent.lower().split()
+        if not words:
+            continue
+        hits    = sum(1 for w in words if w in term_set)
+        density = hits / len(words)
+        score   = hits + density * 5        # balance count vs. density
+        if score > best_score:
+            best_score = score
+            best_sent  = sent
+
+    # ── 4. Truncate at word boundary ─────────────────────────────────────
+    if len(best_sent) > 260:
+        cut = best_sent[:257]
+        sp  = cut.rfind(' ')
+        best_sent = (cut[:sp] if sp > 200 else cut) + '…'
+
+    return best_sent
 
 
 def explain_rank(
