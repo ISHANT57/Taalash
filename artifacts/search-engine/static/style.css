@@ -616,6 +616,122 @@ input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; accent-colo
   flex-shrink: 0;
 }
 
+/* ══════════════════════════════════════════
+   RANKING SIGNAL PILLS (results meta row)
+══════════════════════════════════════════ */
+.signal-pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 12px;
+  margin-left: 4px;
+  letter-spacing: .2px;
+}
+.signal-pill.bm25   { background: #e8f0fe; color: #1a73e8; }
+.signal-pill.cosine { background: #fce8e6; color: #c5221f; }
+.signal-pill.prox   { background: #e6f4ea; color: #137333; }
+.signal-pill.phrase { background: #fef7e0; color: #b06000; }
+
+/* ══════════════════════════════════════════
+   QUERY EXPANSION BAR
+══════════════════════════════════════════ */
+.expansion-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--mid);
+  margin-bottom: 16px;
+  padding: 7px 12px;
+  background: #fafafa;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.expansion-bar strong { color: var(--dark); }
+.expansion-bar svg { color: var(--blue); flex-shrink: 0; }
+
+/* ══════════════════════════════════════════
+   QUERY PIPELINE ROWS (sidebar)
+══════════════════════════════════════════ */
+.eval-card h3 {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 600;
+  color: var(--mid); text-transform: uppercase;
+  letter-spacing: .6px; margin-bottom: 12px;
+}
+.eval-card h3 svg { flex-shrink: 0; }
+
+.pipeline-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.pipeline-row:last-child { border-bottom: none; }
+.pipe-label { font-size: 11px; color: var(--mid); min-width: 58px; flex-shrink: 0; padding-top: 1px; }
+.pipe-val   { font-size: 12px; color: var(--dark); text-align: right; word-break: break-all; }
+.corrected-val { color: var(--blue); }
+.expansion-val { color: var(--green); }
+
+/* eval value colour coding */
+.eval-val       { font-weight: 600; }
+.eval-val.good  { color: var(--green); }
+.eval-val.mid   { color: #e37400; }
+.eval-val.low   { color: var(--red); }
+
+/* ══════════════════════════════════════════
+   MAP BATCH EVALUATION
+══════════════════════════════════════════ */
+.map-btn {
+  width: 100%;
+  padding: 8px 0;
+  font-size: 12px;
+  font-family: inherit;
+  font-weight: 500;
+  background: var(--blue);
+  color: var(--white);
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background .15s;
+}
+.map-btn:hover    { background: #1a6ced; }
+.map-btn:disabled { background: var(--border); cursor: default; }
+
+.map-score {
+  font-size: 13px;
+  color: var(--dark);
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  background: #e6f4ea;
+  border-radius: 4px;
+  text-align: center;
+}
+.map-score strong { color: var(--green); font-size: 15px; }
+
+.map-table { font-size: 11px; }
+.map-table th { padding: 4px 6px; font-size: 10px; color: var(--mid); border-bottom: 1px solid var(--border); }
+.map-table td { padding: 3px 6px; border-bottom: 1px solid #f1f3f4; }
+.map-table td:first-child { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ══════════════════════════════════════════
+   NO RESULTS (enhanced)
+══════════════════════════════════════════ */
+.no-results-icon { margin-bottom: 16px; }
+.no-results-tips {
+  list-style: none;
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--mid);
+}
+.no-results-tips li { padding: 3px 0; }
+.no-results-tips li::before { content: "• "; color: var(--border); }
+.no-results-tips a { color: var(--link); }
+.no-results-tips a:hover { text-decoration: underline; }
+
 /* Responsive */
 @media (max-width: 768px) {
   .results-body  { padding: 16px; }

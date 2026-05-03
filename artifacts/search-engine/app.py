@@ -3,13 +3,14 @@ app.py — Flask entry point for the IR Search Engine (PostgreSQL / NeonDB editi
 
 Architecture:
 - /           : Search home page
-- /search     : Query processing + TF-IDF ranking + results
+- /search     : BM25 + cosine + proximity + phrase ranking
 - /crawl      : BFS web crawler UI
 - /reindex    : Rebuild inverted index
 - /admin      : Analytics dashboard
 - /api/suggest: Autocomplete suggestions
 - /api/click  : Record result click
-- /api/eval   : Precision / Recall evaluation
+- /api/eval   : Precision / Recall for a query
+- /api/eval/batch : MAP across full labeled dataset
 - /api/relevant: Mark ground-truth relevant doc
 - /api/stats  : Engine statistics (JSON)
 """
@@ -26,11 +27,13 @@ from flask import Flask, jsonify, redirect, render_template, request, url_for
 sys.path.insert(0, os.path.dirname(__file__))
 
 from database.db import get_connection, init_db
-from indexing.indexer import build_index, compute_idf, load_index, get_vocabulary
+from indexing.indexer import (
+    build_index, compute_idf, load_index, load_doc_lengths, get_vocabulary
+)
 from query.query_processor import get_suggestions, log_click, log_query, process_query
 from query.ranker import get_snippet, rank
 from evaluation.logger import get_recent_queries, get_stats, get_top_queries, get_zero_result_queries
-from evaluation.metrics import add_relevant_doc, evaluate_query
+from evaluation.metrics import add_relevant_doc, evaluate_query, run_batch_evaluation
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'ir-search-engine-dev')
@@ -38,33 +41,43 @@ app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'ir-search-engine-dev')
 # ─────────────────────────────────────────────
 # Global in-memory state
 # ─────────────────────────────────────────────
-_index = {}
-_idf = {}
-_vocabulary = set()
-_doc_count = 0
+_index       = {}   # {term: {doc_id: {tf, positions}}}
+_idf         = {}   # {term: float}
+_vocabulary  = set()
+_doc_count   = 0
+_doc_lengths = {}   # {doc_id: int}  — token counts for BM25
+_avg_doc_len = 300.0
+_doc_content_map = {}  # {doc_id: content_str} — for proximity + phrase matching
 _crawl_status = {'running': False, 'message': ''}
 
 
 def _reload_index():
-    global _index, _idf, _vocabulary, _doc_count
+    global _index, _idf, _vocabulary, _doc_count, _doc_lengths, _avg_doc_len, _doc_content_map
     conn = get_connection()
     c = conn.cursor()
     c.execute('SELECT COUNT(*) AS n FROM documents')
     _doc_count = c.fetchone()['n']
+
+    # Load content for proximity/phrase scoring
+    c.execute('SELECT doc_id, content FROM documents')
+    _doc_content_map = {row['doc_id']: row['content'] or '' for row in c.fetchall()}
     conn.close()
 
     if _doc_count > 0:
-        _index = load_index()
-        _idf = compute_idf(_index, _doc_count)
-        _vocabulary = get_vocabulary(_index)
-        print(f"[App] Index loaded: {len(_index)} terms across {_doc_count} docs.")
+        _index       = load_index()
+        _idf         = compute_idf(_index, _doc_count)
+        _vocabulary  = get_vocabulary(_index)
+        _doc_lengths = load_doc_lengths()
+        _avg_doc_len = (sum(_doc_lengths.values()) / len(_doc_lengths)
+                        if _doc_lengths else 300.0)
+        print(f"[App] Index loaded: {len(_index)} terms across {_doc_count} docs, "
+              f"avg_len={_avg_doc_len:.0f} tokens.")
 
 
 # ─────────────────────────────────────────────
 # Seed sample IR documents (fallback)
 # ─────────────────────────────────────────────
 def _seed_sample_docs():
-    """Insert 10 IR-themed sample documents so the engine is searchable immediately."""
     samples = [
         ('https://example.com/information-retrieval', 'Introduction to Information Retrieval',
          'Information retrieval is the science of searching for information in documents and databases. '
@@ -149,10 +162,9 @@ def _seed_sample_docs():
 
 
 # ─────────────────────────────────────────────
-# Background crawl of famous websites
+# Background crawl
 # ─────────────────────────────────────────────
 FAMOUS_SEEDS = [
-    # Wikipedia — IR, CS, and tech topics
     'https://en.wikipedia.org/wiki/Information_retrieval',
     'https://en.wikipedia.org/wiki/Search_engine',
     'https://en.wikipedia.org/wiki/Web_search_engine',
@@ -177,20 +189,17 @@ FAMOUS_SEEDS = [
 
 
 def _background_crawl():
-    """Run BFS crawl in a background thread, then rebuild index."""
     global _crawl_status
-    _crawl_status = {'running': True, 'message': 'Crawling famous websites…'}
+    _crawl_status = {'running': True, 'message': 'Crawling Wikipedia corpus…'}
     try:
         from crawler.crawler import crawl as do_crawl
-        docs, _ = do_crawl(
-            FAMOUS_SEEDS,
-            max_depth=1,
-            max_docs=80,
-            same_domain_only=False,
-        )
+        docs, _ = do_crawl(FAMOUS_SEEDS, max_depth=1, max_docs=80, same_domain_only=False)
         _crawl_status['message'] = f'Crawled {len(docs)} pages. Rebuilding index…'
         build_index()
         _reload_index()
+        # Seed evaluation ground-truth judgments
+        from evaluation.dataset import seed_judgments_to_db
+        seed_judgments_to_db()
         _crawl_status = {'running': False, 'message': f'Done — {len(docs)} pages indexed.'}
         print(f"[App] Background crawl complete: {len(docs)} docs.")
     except Exception as e:
@@ -199,7 +208,7 @@ def _background_crawl():
 
 
 # ─────────────────────────────────────────────
-# Jinja2 template filters
+# Jinja2 filters
 # ─────────────────────────────────────────────
 @app.template_filter('highlight')
 def highlight_filter(text: str, terms: list) -> str:
@@ -232,14 +241,11 @@ with app.app_context():
     conn.close()
 
     if _existing == 0:
-        # Seed sample docs immediately, then kick off a background crawl
         _seed_sample_docs()
-        t = threading.Thread(target=_background_crawl, daemon=True)
-        t.start()
-    else:
-        # Already have docs — re-crawl famous sites in background to stay fresh
-        t = threading.Thread(target=_background_crawl, daemon=True)
-        t.start()
+
+    # Always re-crawl in background to stay fresh; seeds evaluation dataset
+    t = threading.Thread(target=_background_crawl, daemon=True)
+    t.start()
 
 
 # ─────────────────────────────────────────────
@@ -257,10 +263,26 @@ def search():
     if not raw_query:
         return redirect(url_for('index'))
 
-    processed   = process_query(raw_query, vocabulary=_vocabulary)
+    # ── Query processing ──────────────────────────────────────────────────
+    # Same pipeline as indexing: lowercase → tokenise → stopwords → stem
+    # Then optionally expand with controlled synonyms.
+    processed   = process_query(raw_query, vocabulary=_vocabulary, use_synonyms=True)
     query_terms = processed['terms']
-    ranked      = rank(query_terms, _index, _idf, top_k=20)
 
+    # ── Ranking: BM25 + cosine + proximity + phrase ───────────────────────
+    # All signals operate strictly on stored documents — no generation.
+    ranked = rank(
+        query_terms,
+        _index,
+        _idf,
+        top_k=20,
+        doc_lengths=_doc_lengths,
+        avg_doc_len=_avg_doc_len,
+        raw_query=raw_query,
+        doc_content_map=_doc_content_map,
+    )
+
+    # ── Hydrate results from DB ───────────────────────────────────────────
     results = []
     doc_ids = []
     if ranked:
@@ -277,13 +299,13 @@ def search():
                     'doc_id':  row['doc_id'],
                     'url':     row['url'],
                     'title':   row['title'],
-                    'snippet': get_snippet(row['content'], query_terms),
+                    'snippet': get_snippet(row['content'], processed['base_terms']),
                     'score':   round(score, 4),
                 })
                 doc_ids.append(doc_id)
         conn.close()
 
-    query_id    = log_query(raw_query, len(results))
+    query_id     = log_query(raw_query, len(results))
     eval_metrics = evaluate_query(raw_query, doc_ids)
 
     return render_template(
@@ -294,7 +316,8 @@ def search():
         results=results,
         query_id=query_id,
         eval_metrics=eval_metrics,
-        query_terms=query_terms,
+        query_terms=processed['base_terms'],
+        expanded_terms=processed.get('expanded', []),
     )
 
 
@@ -362,9 +385,30 @@ def api_eval():
     if not query:
         return jsonify({'error': 'No query provided'}), 400
     processed = process_query(query, vocabulary=_vocabulary)
-    ranked    = rank(processed['terms'], _index, _idf, top_k=20)
-    doc_ids   = [doc_id for doc_id, _ in ranked]
+    ranked    = rank(
+        processed['terms'], _index, _idf, top_k=20,
+        doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
+        raw_query=query, doc_content_map=_doc_content_map,
+    )
+    doc_ids = [doc_id for doc_id, _ in ranked]
     return jsonify(evaluate_query(query, doc_ids))
+
+
+@app.route('/api/eval/batch')
+def api_eval_batch():
+    """
+    Run Mean Average Precision (MAP) evaluation over all labeled test queries.
+    IR concept: MAP summarises ranking quality across a query set.
+    """
+    result = run_batch_evaluation(
+        rank,
+        _index,
+        _idf,
+        doc_lengths=_doc_lengths,
+        avg_doc_len=_avg_doc_len,
+        doc_content_map=_doc_content_map,
+    )
+    return jsonify(result)
 
 
 @app.route('/api/relevant', methods=['POST'])

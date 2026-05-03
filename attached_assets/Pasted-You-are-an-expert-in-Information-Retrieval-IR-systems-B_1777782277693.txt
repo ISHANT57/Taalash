@@ -1,0 +1,119 @@
+You are an expert in Information Retrieval (IR) systems.
+
+Build a SEARCH ENGINE optimized for HIGH ACCURACY and ZERO HALLUCINATION.
+
+IMPORTANT PRINCIPLES:
+- DO NOT generate answers.
+- ONLY retrieve and rank documents from the indexed corpus.
+- Every result must be grounded in stored documents.
+- If no match exists, return "No results found".
+
+-------------------------------------
+TECH STACK (REPLIT FRIENDLY)
+-------------------------------------
+- Python (Flask)
+- SQLite (storage)
+- BeautifulSoup (parsing)
+- NLTK (tokenization + stemming)
+
+-------------------------------------
+ARCHITECTURE
+-------------------------------------
+1. INDEXING (OFFLINE)
+2. QUERY PROCESSING (ONLINE)
+3. EVALUATION
+
+-------------------------------------
+1. INDEXING PIPELINE
+-------------------------------------
+- Crawl limited pages (BFS, depth <= 2)
+- Store documents in SQLite:
+  (id, url, title, content)
+
+TEXT PROCESSING:
+- Lowercase
+- Tokenization
+- Stopword removal
+- Porter stemming
+
+INDEX:
+- Build inverted index:
+  term → [(doc_id, tf, positions)]
+
+- Store:
+  - term frequency
+  - positions
+  - document length
+
+-------------------------------------
+2. QUERY PROCESSING
+-------------------------------------
+- Apply SAME preprocessing as documents
+- No query mismatch allowed
+
+RETRIEVAL:
+- Fetch candidate docs using inverted index
+
+RANKING:
+- Implement TF-IDF
+- Use cosine similarity
+
+Score(q,d) = cosine(tf-idf(q), tf-idf(d))
+
+-------------------------------------
+STRICT RULES:
+-------------------------------------
+- No random ranking
+- No substring-only matching
+- No hallucinated summaries
+- No generative AI answers
+
+-------------------------------------
+3. RESULTS OUTPUT
+-------------------------------------
+Each result must include:
+- Title
+- URL
+- Snippet (from original content only)
+- Highlight query terms
+
+-------------------------------------
+4. ACCURACY IMPROVEMENTS
+-------------------------------------
+- Query expansion using synonym dictionary (controlled, not AI)
+- Phrase matching (optional)
+- Position-based scoring boost
+
+-------------------------------------
+5. DUPLICATE HANDLING
+-------------------------------------
+- Remove exact duplicates using hashing
+
+-------------------------------------
+6. EVALUATION
+-------------------------------------
+- Implement:
+  Precision@k
+  Recall
+
+- Create small labeled dataset
+- Compute metrics for test queries
+
+-------------------------------------
+7. LOGGING
+-------------------------------------
+- Store queries
+- Store clicked results
+
+-------------------------------------
+OUTPUT REQUIRED:
+-------------------------------------
+- Full working code
+- Modular structure
+- Comments explaining IR concepts
+- Instructions to run on Replit
+
+-------------------------------------
+GOAL:
+-------------------------------------
+Build a deterministic, explainable search engine focused on RELEVANCE and ACCURACY, not generation.

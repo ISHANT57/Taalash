@@ -1,0 +1,129 @@
+You are an expert in Information Retrieval systems.
+
+Build a HIGH-ACCURACY SEARCH ENGINE with ZERO HALLUCINATION.
+
+IMPORTANT RULE:
+- DO NOT generate answers
+- ONLY retrieve and rank documents
+- All outputs must be grounded in stored data
+
+-------------------------------------
+TECH STACK
+-------------------------------------
+- Python (Flask)
+- SQLite
+- BeautifulSoup
+- NLTK
+
+-------------------------------------
+CORE SYSTEM
+-------------------------------------
+
+1. INDEXING (OFFLINE)
+- BFS crawler (depth <= 2)
+- Store documents (id, url, title, content)
+
+TEXT PROCESSING:
+- Tokenization
+- Stopword removal
+- Stemming
+
+INDEX:
+- Inverted index:
+  term → [(doc_id, tf, positions)]
+
+-------------------------------------
+2. RANKING (ADVANCED)
+-------------------------------------
+
+Implement BOTH:
+- TF-IDF (baseline)
+- BM25 (primary ranking)
+
+Use BM25 as default.
+
+-------------------------------------
+3. QUERY PROCESSING
+-------------------------------------
+
+- Tokenization
+- Stopword removal
+- Stemming
+- Spell correction
+- Query expansion (dictionary-based)
+
+-------------------------------------
+4. ADVANCED RETRIEVAL FEATURES
+-------------------------------------
+
+- Phrase search using positional index
+- Boolean search (AND, OR, NOT)
+- Field-based ranking (title > body)
+- Score threshold filtering
+
+-------------------------------------
+5. RESULT OUTPUT (STRICT)
+-------------------------------------
+
+Each result must include:
+- Title
+- URL
+- Snippet from original text
+- Highlighted query terms
+
+NO generated summaries.
+
+-------------------------------------
+6. QUALITY IMPROVEMENTS
+-------------------------------------
+
+- Remove HTML noise (ads, navbars)
+- Duplicate detection (hashing)
+- Basic PageRank using link structure
+- Click-based ranking boost
+- Caching frequent queries
+
+-------------------------------------
+7. EVALUATION
+-------------------------------------
+
+Implement:
+- Precision@k
+- Recall
+
+Use small labeled dataset.
+
+-------------------------------------
+8. LOGGING
+-------------------------------------
+
+- Store queries
+- Store clicked results
+
+-------------------------------------
+9. ARCHITECTURE
+-------------------------------------
+
+- Indexing (offline)
+- Query processing (online)
+- Modular code structure
+
+-------------------------------------
+OUTPUT REQUIRED
+-------------------------------------
+
+- Full working code
+- Clean folder structure
+- Comments explaining IR concepts
+- Step-by-step instructions
+
+-------------------------------------
+GOAL
+-------------------------------------
+
+Build a professional IR-based search engine focused on:
+
+- High relevance
+- Accuracy
+- Deterministic behavior
+- No hallucination
