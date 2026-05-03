@@ -322,6 +322,7 @@ def search():
         phrase_terms=processed.get('phrases'),
         total_docs=_doc_count,
         base_query_terms=processed.get('base_terms'),
+        entity_expansions=processed.get('entity_expansions', []),
     )
 
     # ── Step 4: Hydrate results from DB ───────────────────────────────────
@@ -577,6 +578,7 @@ def compare():
             title_terms_map=_title_terms_map, click_scores=click_scores,
             phrase_terms=processed.get('phrases'), total_docs=_doc_count,
             base_query_terms=processed.get('base_terms'),
+            entity_expansions=processed.get('entity_expansions', []),
             weights=preset['weights'],
         )
         out  = []
@@ -625,6 +627,7 @@ def search_export():
         title_terms_map=_title_terms_map, click_scores=click_scores,
         phrase_terms=processed.get('phrases'), total_docs=_doc_count,
         base_query_terms=processed.get('base_terms'),
+        entity_expansions=processed.get('entity_expansions', []),
     )
 
     _NOISE = ('/w/index.php', 'action=edit', 'action=raw',
@@ -682,7 +685,7 @@ def api_eval():
     query = request.args.get('q', '').strip()
     if not query:
         return jsonify({'error': 'No query provided'}), 400
-    processed = process_query(query, vocabulary=_vocabulary)
+    processed = process_query(query, vocabulary=_vocabulary, index=_index)
     ranked    = rank(
         processed['terms'], _index, _idf, top_k=20,
         doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
@@ -691,6 +694,7 @@ def api_eval():
         phrase_terms=processed.get('phrases'),
         total_docs=_doc_count,
         base_query_terms=processed.get('base_terms'),
+        entity_expansions=processed.get('entity_expansions', []),
     )
     return jsonify(evaluate_query(query, [d for d, _ in ranked]))
 
@@ -781,6 +785,7 @@ def api_pr_curve():
         phrase_terms=processed.get('phrases'),
         total_docs=_doc_count,
         base_query_terms=processed.get('base_terms'),
+        entity_expansions=processed.get('entity_expansions', []),
     )
     doc_ids  = [d for d, _ in ranked]
     relevant = get_relevant_docs(query)
@@ -843,6 +848,7 @@ def api_query_trace():
         phrase_terms=processed.get('phrases'),
         total_docs=_doc_count,
         base_query_terms=processed.get('base_terms'),
+        entity_expansions=processed.get('entity_expansions', []),
     )
     t_rank = _time.time() - t1
 

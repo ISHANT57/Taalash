@@ -57,6 +57,29 @@ _SYNONYM_GROUPS = [
     {'language', 'text', 'natural language', 'nlp'},
     {'knowledge', 'information', 'data'},
     {'improve', 'enhance', 'optimise', 'optimize', 'boost'},
+
+    # Sports
+    {'cricket', 'ipl', 'bcci', 't20', 'test match', 'batting', 'bowling'},
+    {'football', 'soccer', 'fifa', 'premier league', 'goal', 'striker'},
+    {'basketball', 'nba', 'playoff', 'slam dunk'},
+    {'tennis', 'wimbledon', 'grand slam', 'serve', 'rally'},
+    {'baseball', 'mlb', 'home run', 'pitcher'},
+    {'sport', 'game', 'match', 'tournament', 'championship', 'league'},
+    {'player', 'team', 'squad', 'coach', 'manager'},
+    {'win', 'victory', 'defeat', 'score', 'result'},
+    {'season', 'fixture', 'schedule', 'standings', 'table'},
+
+    # Geography / countries
+    {'india', 'indian', 'bharat', 'hindustan'},
+    {'england', 'britain', 'uk', 'united kingdom'},
+    {'america', 'usa', 'us', 'united states'},
+    {'australia', 'aussie', 'oz'},
+
+    # News / current events
+    {'news', 'latest', 'update', 'breaking', 'report'},
+    {'election', 'vote', 'poll', 'campaign', 'ballot'},
+    {'economy', 'economic', 'financial', 'market', 'trade'},
+    {'technology', 'tech', 'innovation', 'digital'},
 ]
 
 # Build flat lookup: term → set of synonyms

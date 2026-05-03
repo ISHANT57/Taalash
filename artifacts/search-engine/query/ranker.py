@@ -6,6 +6,7 @@ IR concept: each signal is computed independently, normalised to [0,1],
 Final Score = 0.6 × BM25  +  0.2 × Cosine  +  0.1 × Title  +  0.1 × Phrase
               ── then multiplied by term-coverage factor (0→1)
               ── then multiplied by click re-rank boost (log-scaled)
+              ── then filtered by minimum relevance threshold
 
 BM25 IDF formula (Robertson-Sparck Jones):
   IDF(t) = log( (N - df + 0.5) / (df + 0.5) )  clamped to ε to avoid negatives
@@ -31,6 +32,21 @@ COVERAGE_PENALTY   = 0.25  # multiply score by this when below threshold
 # ── Title field boost (additive signal, not multiplicative) ────────────────
 TITLE_SIGNAL_SCALE = 1.0   # max possible title signal value (fraction matched)
 
+# ── Relevance quality gate ─────────────────────────────────────────────────
+# If the BEST document scores below MIN_ABS_SCORE after normalisation and
+# combination, no results are returned — this prevents noise-match results
+# (e.g. "ipl 2026" matching CS docs that mention a year) from surfacing.
+MIN_ABS_SCORE = 0.08
+
+# Results whose score is below LOW_SCORE_FRAC × best_score are pruned.
+# E.g. best=0.80 → cutoff=0.12 → any doc scoring < 0.12 is dropped.
+LOW_SCORE_FRAC = 0.15
+
+# For queries where base terms are very specific (all-caps acronyms, numeric
+# tokens), apply a stricter minimum: require the top result to be clearly
+# better than the threshold.
+STRICT_MIN_ABS_SCORE = 0.15
+
 
 # ──────────────────────────────────────────────────────────────────────────
 # Public entry point
@@ -51,26 +67,30 @@ def rank(
     total_docs: int = None,        # N for Robertson BM25 IDF
     base_query_terms: list = None, # original query terms WITHOUT synonym expansion
     weights: tuple = (0.50, 0.15, 0.25, 0.10),  # (bm25, cosine, title, phrase)
+    entity_expansions: list = None,  # extra terms added by entity expansion
 ) -> list:
     """
     Rank documents by combined BM25 + Cosine + Title + Phrase score.
 
     Parameters
     ----------
-    query_terms     : stemmed + expanded query tokens
-    index           : {term: {doc_id: {tf, positions}}}
-    idf             : {term: smoothed_idf}  — used only for cosine
-    doc_lengths     : {doc_id: int}
-    avg_doc_len     : corpus-average token count
-    doc_content_map : {doc_id: str}  — proximity check
-    title_terms_map : {doc_id: set(str)}  — field-weight signal
-    click_scores    : {doc_id: int}  — implicit click feedback
-    phrase_terms    : [[t1, t2, …], …]  — stemmed phrase lists (hard filter)
-    total_docs      : N for Robertson IDF; inferred from index if omitted
+    query_terms       : stemmed + expanded query tokens
+    index             : {term: {doc_id: {tf, positions}}}
+    idf               : {term: smoothed_idf}  — used only for cosine
+    doc_lengths       : {doc_id: int}
+    avg_doc_len       : corpus-average token count
+    doc_content_map   : {doc_id: str}  — proximity check
+    title_terms_map   : {doc_id: set(str)}  — field-weight signal
+    click_scores      : {doc_id: int}  — implicit click feedback
+    phrase_terms      : [[t1, t2, …], …]  — stemmed phrase lists (hard filter)
+    total_docs        : N for Robertson IDF; inferred from index if omitted
+    entity_expansions : terms added only by entity expansion (not base terms)
+                        used to downweight them slightly in coverage calc
 
     Returns
     -------
-    list of (doc_id, final_score) sorted descending
+    list of (doc_id, final_score) sorted descending.
+    Empty list if no document meets the minimum relevance threshold.
     """
     if not query_terms:
         return []
@@ -92,7 +112,6 @@ def rank(
         return []
 
     # ── 2. Phrase hard filter ──────────────────────────────────────────────
-    # Docs that do not contain the exact phrase are removed from candidates.
     phrase_matched: set = set()
     if phrase_terms:
         for phrase in phrase_terms:
@@ -105,23 +124,16 @@ def rank(
 
     docs = list(candidate_docs)
 
-    # ── 3. Coverage pre-filter (before scoring) ────────────────────────────
-    # Require that candidates match enough of the ORIGINAL (pre-expansion) query
-    # terms. Synonym expansions improve recall but must not inflate the coverage
-    # denominator — a doc matching "machin"+"learn" for the query "machine learning"
-    # is perfectly relevant even if it doesn't contain the synonym "optimization".
-    #
-    # Rules (tuned to query length, using base terms only):
-    #   1-2 unique base terms → require ALL base terms to match (coverage = 1.0)
-    #   3+ unique base terms  → require ≥ 50% of base terms to match
-    #
-    # IR concept: for short queries every word carries heavy weight, so partial
-    # matches are near-meaningless. Filtering before normalisation prevents
-    # normalising weak single-term matches up to look like strong results.
+    # ── 3. Coverage pre-filter ─────────────────────────────────────────────
+    # Use base_query_terms for coverage (excludes entity/synonym expansions
+    # from the denominator — a doc matching "cricket"+"league" for the query
+    # "ipl" is relevant even if it doesn't contain the synonym "bcci").
     cov_terms   = base_query_terms if base_query_terms else query_terms
     coverage    = _compute_coverage(cov_terms, docs, index)
     unique_q    = set(cov_terms)
     n_unique    = len(unique_q)
+
+    # Threshold: 1-2 unique base terms → ALL must match; 3+ → ≥ 50 %
     req_cov     = 1.0 if n_unique <= 2 else 0.5
     docs        = [d for d in docs if coverage.get(d, 0.0) >= req_cov]
 
@@ -153,8 +165,6 @@ def rank(
         combined[doc_id] = score
 
     # ── 7. Soft coverage penalty for 3+ term queries ──────────────────────
-    # Pre-filter already removed hard misses; apply a soft penalty for
-    # 3+ term queries where some (but not all) query terms are absent.
     if n_unique >= 3:
         for doc_id in docs:
             cov = coverage.get(doc_id, 0.0)
@@ -170,15 +180,74 @@ def rank(
             if prox > 0:
                 combined[doc_id] *= (1.0 + 0.3 * prox)
 
-    # ── 8. Click re-rank (implicit relevance feedback) ─────────────────────
+    # ── 9. Click re-rank (implicit relevance feedback) ─────────────────────
     if click_scores:
         for doc_id, clicks in click_scores.items():
             if doc_id in combined and clicks > 0:
                 combined[doc_id] *= (1.0 + 0.25 * math.log1p(clicks))
 
-    # ── 9. Strict descending sort ──────────────────────────────────────────
+    # ── 10. Strict descending sort ─────────────────────────────────────────
     ranked = sorted(combined.items(), key=lambda x: x[1], reverse=True)
+    if not ranked:
+        return []
+
+    # ── 11. Relevance quality gate ─────────────────────────────────────────
+    # Detect "specific" queries: those containing entity tokens (acronyms /
+    # numeric tokens) that require a tight match to be meaningful.
+    is_specific_query = _is_specific_query(raw_query, base_query_terms or query_terms)
+    min_threshold = STRICT_MIN_ABS_SCORE if is_specific_query else MIN_ABS_SCORE
+
+    best_score = ranked[0][1]
+    if best_score < min_threshold:
+        return []
+
+    # Filter out tail results that are far below the best result
+    score_cutoff = max(min_threshold, best_score * LOW_SCORE_FRAC)
+    ranked = [(d, s) for d, s in ranked if s >= score_cutoff]
+
+    # ── 12. Entity coherence check ─────────────────────────────────────────
+    # When the query contained an entity whose meaning was expanded
+    # (e.g. IPL → cricket, premier, league), verify that at least one
+    # returned document actually contains one of those expansion terms.
+    #
+    # If none do, the matched term is a homograph in a different domain
+    # (e.g. IPL = "Intellectual Property Law" in a CS document, not
+    # "Indian Premier League") and the results are off-topic.
+    #
+    # IR concept: entity disambiguation via expansion-term coherence.
+    # A result is coherent with the intended entity only if the document
+    # also contains semantically related terms from the expansion set.
+    if entity_expansions and ranked:
+        top_check = [d for d, _ in ranked[:5]]
+        coherent = any(
+            et in index and doc_id in index[et]
+            for doc_id in top_check
+            for et in entity_expansions
+        )
+        if not coherent:
+            return []
+
     return ranked[:top_k]
+
+
+def _is_specific_query(raw_query: str, base_terms: list) -> bool:
+    """
+    Return True when the query contains tokens that make it highly specific:
+    - All-uppercase acronyms (IPL, NBA, FIFA …)
+    - Year-like numbers (2026, 1999 …)
+    - Pure digit strings
+    These queries have a very precise intent and should return nothing
+    rather than weakly-related noise results.
+    """
+    import re as _re
+    acronym_re = _re.compile(r'\b[A-Z]{2,7}\b')
+    year_re    = _re.compile(r'\b(19|20)\d{2}\b')
+    digit_re   = _re.compile(r'\b\d+\b')
+    return bool(
+        acronym_re.search(raw_query or '')
+        or year_re.search(raw_query or '')
+        or digit_re.search(raw_query or '')
+    )
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -198,9 +267,6 @@ def _compute_bm25(
 
     IDF(t) = max(ε, log( (N - df + 0.5) / (df + 0.5) ))
     Score(q,d) = Σ_t IDF(t) × (tf × (K1+1)) / (tf + K1 × (1 − B + B × |d|/avgdl))
-
-    The Robertson IDF is 0 for df = N/2 and negative for df > N/2.
-    Clamping to ε ensures every term contributes positively.
     """
     scores: dict = defaultdict(float)
 
@@ -279,12 +345,6 @@ def _compute_title(
     title_recall    = |query ∩ title| / |query|
     title_precision = |query ∩ title| / |title|
     title_F1        = 2 * P * R / (P + R)
-
-    IR concept: using F1 rather than recall alone penalises sub-topic pages
-    whose titles contain the query terms PLUS many extra words.
-    e.g. "machine learning" vs "machine learning in earth sciences":
-      - main page F1 ≈ 0.80 (short exact-ish title)
-      - sub-topic F1 ≈ 0.57 (title has extra words → lower precision)
     """
     if not title_terms_map or not query_terms:
         return {d: 0.0 for d in docs}
@@ -311,9 +371,7 @@ def _compute_title(
 
 def _compute_phrase(docs: list, phrase_matched: set) -> dict:
     """
-    Binary phrase-match signal: 1.0 if the doc passed the phrase hard filter,
-    0.0 otherwise (non-phrase queries → all docs get 0.0).
-    IR concept: exact phrase containment is a very strong relevance signal.
+    Binary phrase-match signal: 1.0 if the doc passed the phrase hard filter.
     """
     if not phrase_matched:
         return {d: 0.0 for d in docs}
@@ -328,8 +386,6 @@ def _compute_coverage(query_terms: list, docs: list, index: dict) -> dict:
     """
     Coverage = |unique query terms matched in doc| / |unique query terms|
     Docs below COVERAGE_THRESHOLD receive a COVERAGE_PENALTY multiplier.
-    IR concept: a result that matches 1 of 5 query terms is likely off-topic
-    despite potentially having a high IDF score for that one term.
     """
     unique_terms = list(set(query_terms))
     n            = len(unique_terms) or 1
@@ -348,8 +404,6 @@ def _normalise(scores: dict) -> dict:
     """
     Min-max normalise a score dict to [0, 1].
     If all values are the same (or dict is empty), returns uniform 0.0 scores.
-    IR concept: normalisation is required before linearly combining signals
-    that live on very different numerical scales (BM25 ≫ cosine).
     """
     if not scores:
         return {}
@@ -368,9 +422,7 @@ def _normalise(scores: dict) -> dict:
 def _check_phrase(phrase_tokens: list, index: dict, doc_id: int) -> bool:
     """
     Exact phrase check using stored token positions.
-    IR concept: tokens must appear at consecutive positions (p, p+1, p+2…).
-    Algorithm: maintain a set of valid anchor positions for the first token,
-    then eliminate anchors that don't have successive tokens at p+i.
+    Tokens must appear at consecutive positions (p, p+1, p+2…).
     """
     if not phrase_tokens:
         return False
@@ -434,8 +486,51 @@ def _proximity_score(query_terms: list, content: str) -> float:
 
 
 # ──────────────────────────────────────────────────────────────────────────
-# Snippet extraction (passage retrieval)
+# Explain (returns per-signal breakdown alongside ranked list)
 # ──────────────────────────────────────────────────────────────────────────
+
+def get_snippet(content: str, query_terms: list, window: int = 40) -> str:
+    """
+    Extract the best passage from content that contains the most query terms.
+    Returns a ~window-word snippet with query terms preserved for highlighting.
+
+    IR concept: passage retrieval — find the sentence/window most densely
+    packed with query terms; this is the relevance evidence the user sees.
+    """
+    if not content or not query_terms:
+        return (content or '')[:300]
+
+    words     = content.split()
+    n         = len(words)
+    if n == 0:
+        return ''
+
+    term_set  = set(query_terms)
+    half      = window // 2
+
+    # Find the word position that maximises query-term density in a ±half window
+    best_pos  = 0
+    best_hits = -1
+    for i, w in enumerate(words):
+        if w.lower() in term_set:
+            lo   = max(0, i - half)
+            hi   = min(n, i + half)
+            hits = sum(1 for ww in words[lo:hi] if ww.lower() in term_set)
+            if hits > best_hits:
+                best_hits = hits
+                best_pos  = i
+
+    lo      = max(0, best_pos - half)
+    hi      = min(n, best_pos + half)
+    snippet = ' '.join(words[lo:hi])
+
+    if lo > 0:
+        snippet = '… ' + snippet
+    if hi < n:
+        snippet = snippet + ' …'
+
+    return snippet
+
 
 def explain_rank(
     query_terms: list,
@@ -450,6 +545,7 @@ def explain_rank(
     phrase_terms: list = None,
     total_docs: int = None,
     base_query_terms: list = None,
+    entity_expansions: list = None,
 ) -> tuple:
     """
     Same as rank() but also returns a per-signal breakdown dict.
@@ -457,12 +553,6 @@ def explain_rank(
     Returns
     -------
     (ranked_list, signals_dict)
-      ranked_list  : [(doc_id, final_score), …]
-      signals_dict : {doc_id: {bm25_raw, bm25_norm, bm25_contrib,
-                                cosine_raw, cosine_norm, cosine_contrib,
-                                title_raw,  title_norm,  title_contrib,
-                                phrase_raw, phrase_norm, phrase_contrib,
-                                coverage, final}}
     """
     ranked = rank(
         query_terms, index, idf,
@@ -475,6 +565,7 @@ def explain_rank(
         phrase_terms=phrase_terms,
         total_docs=total_docs,
         base_query_terms=base_query_terms,
+        entity_expansions=entity_expansions,
     )
 
     if not ranked:
@@ -509,47 +600,20 @@ def explain_rank(
     signals: dict = {}
     for doc_id, final_score in ranked:
         signals[doc_id] = {
-            'bm25_raw':       round(bm25_raw.get(doc_id, 0.0),    4),
-            'bm25_norm':      round(bm25_n.get(doc_id, 0.0),      4),
-            'bm25_contrib':   round(0.50 * bm25_n.get(doc_id, 0.0),   4),
-            'cosine_raw':     round(cosine_raw.get(doc_id, 0.0),  6),
-            'cosine_norm':    round(cosine_n.get(doc_id, 0.0),    4),
-            'cosine_contrib': round(0.15 * cosine_n.get(doc_id, 0.0), 4),
-            'title_raw':      round(title_raw.get(doc_id, 0.0),   4),
-            'title_norm':     round(title_n.get(doc_id, 0.0),     4),
-            'title_contrib':  round(0.25 * title_n.get(doc_id, 0.0),  4),
-            'phrase_raw':     round(phrase_raw.get(doc_id, 0.0),  4),
-            'phrase_norm':    round(phrase_n.get(doc_id, 0.0),    4),
-            'phrase_contrib': round(0.10 * phrase_n.get(doc_id, 0.0), 4),
-            'coverage':       round(coverage.get(doc_id, 0.0),    4),
-            'final':          round(final_score,                   4),
+            'bm25_raw':        round(bm25_raw.get(doc_id, 0.0),    4),
+            'bm25_norm':       round(bm25_n.get(doc_id, 0.0),      4),
+            'bm25_contrib':    round(0.50 * bm25_n.get(doc_id, 0.0),   4),
+            'cosine_raw':      round(cosine_raw.get(doc_id, 0.0),  6),
+            'cosine_norm':     round(cosine_n.get(doc_id, 0.0),    4),
+            'cosine_contrib':  round(0.15 * cosine_n.get(doc_id, 0.0), 4),
+            'title_raw':       round(title_raw.get(doc_id, 0.0),   4),
+            'title_norm':      round(title_n.get(doc_id, 0.0),     4),
+            'title_contrib':   round(0.25 * title_n.get(doc_id, 0.0),  4),
+            'phrase_raw':      round(phrase_raw.get(doc_id, 0.0),  4),
+            'phrase_norm':     round(phrase_n.get(doc_id, 0.0),    4),
+            'phrase_contrib':  round(0.10 * phrase_n.get(doc_id, 0.0), 4),
+            'coverage':        round(coverage.get(doc_id, 0.0),    3),
+            'final':           round(final_score,                  4),
         }
 
     return ranked, signals
-
-
-def get_snippet(content: str, query_terms: list, length: int = 280) -> str:
-    """
-    Extract the highest query-term-density passage from stored content.
-    Snippet always comes from the original document — zero hallucination.
-    """
-    if not content:
-        return ''
-
-    words = content.split()
-    if len(words) <= 45:
-        return content[:length]
-
-    WINDOW         = 45
-    best_start     = 0
-    best_count     = 0
-    term_set       = set(query_terms)
-
-    for i in range(len(words) - WINDOW):
-        chunk_lower = ' '.join(words[i: i + WINDOW]).lower()
-        count = sum(1 for t in term_set if t in chunk_lower)
-        if count > best_count:
-            best_count, best_start = count, i
-
-    snippet = ' '.join(words[best_start: best_start + WINDOW])
-    return (snippet[:length] + '…') if len(snippet) > length else snippet

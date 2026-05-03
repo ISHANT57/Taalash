@@ -51,37 +51,85 @@ KNOWN_PHRASES = [
     # General CS/Science
     "artificial intelligence", "computer science", "data science",
     "big data", "cloud computing", "software engineering",
+    # Sports / events  (so "indian premier league" is treated as phrase)
+    "indian premier league", "premier league", "world cup",
+    "formula one", "super bowl",
 ]
 
 # Pre-sort by length descending so longer phrases match before shorter ones
-# (prevents "machine" matching before "machine learning")
 KNOWN_PHRASES.sort(key=len, reverse=True)
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Entity / acronym expansion map
+# Maps a raw lowercase token → extra query terms that should be added.
+# These bypass stemming — they are injected as raw lowercase strings so the
+# ranker can find documents that use the expanded form even if the acronym
+# itself never appears in the index.
+# ──────────────────────────────────────────────────────────────────────────
+ENTITY_EXPANSIONS: dict = {
+    # Cricket / IPL
+    'ipl':      ['cricket', 'indian', 'premier', 'league', 'bcci', 't20'],
+    'cricket':  ['ipl', 'bcci', 't20', 'batting', 'bowling', 'wicket'],
+    'bcci':     ['cricket', 'ipl', 'india'],
+    't20':      ['cricket', 'ipl', 'twenty20'],
+    # Other sports
+    'nba':      ['basketball', 'playoffs', 'nba'],
+    'nfl':      ['football', 'superbowl', 'nfl'],
+    'fifa':     ['football', 'soccer', 'worldcup', 'goal'],
+    'epl':      ['football', 'premier', 'league', 'england'],
+    'ufc':      ['mma', 'fighting', 'martial', 'arts'],
+    'f1':       ['formula', 'racing', 'grand', 'prix'],
+    'f-1':      ['formula', 'racing', 'grand', 'prix'],
+    'mlb':      ['baseball', 'worldseries'],
+    # Tech acronyms
+    'ai':       ['artificial', 'intelligence', 'machine', 'learning'],
+    'ml':       ['machine', 'learning', 'model', 'training'],
+    'nlp':      ['natural', 'language', 'processing', 'text'],
+    'api':      ['interface', 'endpoint', 'rest', 'service'],
+    'ui':       ['interface', 'design', 'frontend', 'user'],
+    'ux':       ['design', 'user', 'experience'],
+    'os':       ['operating', 'system', 'linux', 'kernel'],
+    'db':       ['database', 'sql', 'storage'],
+    'gpu':      ['graphics', 'processor', 'cuda', 'parallel'],
+    'cpu':      ['processor', 'chip', 'hardware'],
+    # Geography
+    'us':       ['united', 'states', 'america', 'usa'],
+    'usa':      ['united', 'states', 'america'],
+    'uk':       ['united', 'kingdom', 'britain', 'england'],
+    'eu':       ['european', 'union', 'europe'],
+}
+
+# Regex patterns for tokens that must NOT be spell-corrected
+# 1. All-uppercase acronyms: IPL, NBA, FIFA, AI, ML …
+_ACRONYM_RE = re.compile(r'^[A-Z]{2,7}$')
+# 2. Year-like numbers: 1900–2099
+_YEAR_RE = re.compile(r'^(19|20)\d{2}$')
+# 3. Pure digit strings
+_DIGIT_RE = re.compile(r'^\d+$')
+
+
+def _is_protected(token: str) -> bool:
+    """Return True if this token must never be spell-corrected."""
+    return bool(
+        _ACRONYM_RE.match(token)
+        or _YEAR_RE.match(token.upper())
+        or _DIGIT_RE.match(token)
+    )
 
 
 def auto_detect_phrases(raw_query: str) -> str:
     """
     Automatically wrap known multi-word entities in double quotes when
     the user types them as plain text.
-
-    Rules:
-    - Only applies if the phrase is NOT already inside quotes
-    - Case-insensitive matching
-    - Longer phrases are matched before shorter ones (greedy-longest)
-    - Only wraps if the phrase appears as whole words
-
-    IR concept: exact phrase matching via positional index significantly
-    improves precision for multi-word domain terms.
     """
-    # Don't auto-detect if the user already used quotes (respect their intent)
     if '"' in raw_query:
         return raw_query
 
     result = raw_query
     for phrase in KNOWN_PHRASES:
-        # Match phrase as whole words (word boundaries)
         pattern = r'(?<!\w)' + re.escape(phrase) + r'(?!\w)'
         if re.search(pattern, result, re.IGNORECASE):
-            # Replace with quoted version, preserving original case
             result = re.sub(pattern,
                             lambda m: f'"{m.group(0)}"',
                             result,
@@ -92,15 +140,60 @@ def auto_detect_phrases(raw_query: str) -> str:
 def parse_phrases(raw_query: str) -> tuple[list, str]:
     """
     Extract double-quoted phrase literals from a raw query string.
-
-    Returns
-    -------
-    phrases : list of raw phrase strings (e.g. ["inverted index"])
-    rest    : remainder of query with quoted substrings removed
+    Returns (phrases, remainder).
     """
     phrases = re.findall(r'"([^"]{2,})"', raw_query)
     rest    = re.sub(r'"[^"]+"', '', raw_query).strip()
     return phrases, rest
+
+
+def _spell_correct_safe(text: str, vocabulary: set, index: dict) -> str:
+    """
+    Spell-correct text while preserving protected tokens (acronyms, years,
+    numbers).  Processes each whitespace-separated token individually and
+    only corrects tokens that are NOT protected.
+    """
+    words = text.split()
+    result = []
+    unprotected_buf = []
+
+    def flush_buf():
+        if unprotected_buf:
+            corrected = spell_correct(' '.join(unprotected_buf), vocabulary, index=index)
+            result.extend(corrected.split())
+            unprotected_buf.clear()
+
+    for w in words:
+        if _is_protected(w) or _is_protected(w.upper()):
+            flush_buf()
+            result.append(w.lower())        # keep acronym as lowercase
+        else:
+            unprotected_buf.append(w)
+
+    flush_buf()
+    return ' '.join(result)
+
+
+def _apply_entity_expansion(raw_tokens: list, stemmed_terms: list) -> tuple[list, list]:
+    """
+    For each raw token that appears in ENTITY_EXPANSIONS, append the mapped
+    expansion terms to the query.
+
+    Returns (expanded_terms, expansion_additions)
+    Both lists contain raw/stemmed strings ready for the ranker.
+    """
+    expansions_added = []
+    seen = set(stemmed_terms)
+
+    for tok in raw_tokens:
+        key = tok.lower()
+        if key in ENTITY_EXPANSIONS:
+            for exp in ENTITY_EXPANSIONS[key]:
+                if exp not in seen:
+                    expansions_added.append(exp)
+                    seen.add(exp)
+
+    return stemmed_terms + expansions_added, expansions_added
 
 
 def process_query(
@@ -119,25 +212,16 @@ def process_query(
     0. Phrase auto-detection — wrap known multi-word terms in quotes
     1. Phrase extraction  — pull out "quoted phrases" before any other processing
     2. Spell correction   — edit-distance 1, vocabulary-bounded (free terms only)
+                           SKIPS all-uppercase acronyms, years, and numeric tokens
     3. Tokenisation       — split on whitespace / punctuation
     4. Stopword removal + Porter stemming
-    5. Synonym expansion  — controlled dictionary, additive, capped at 4 extras
-    6. Phrase stemming    — apply the same pipeline to each quoted phrase
+    5. Entity expansion   — inject well-known entity synonyms (IPL→cricket etc.)
+    6. Synonym expansion  — controlled dictionary, additive, capped at 4 extras
+    7. Phrase stemming    — apply the same pipeline to each quoted phrase
 
     Returns
     -------
-    dict:
-      original      : raw input
-      auto_phrased  : query after phrase auto-detection
-      corrected     : after spell correction
-      was_corrected : bool
-      was_auto_phrased : bool
-      terms         : final processed + expanded free terms
-      base_terms    : free terms before expansion
-      expanded      : synonym additions
-      phrases       : list of stemmed phrase token lists [[t1,t2], ...]
-      raw_phrases   : list of original phrase strings (for display)
-      is_phrase_mode: bool — True when at least one quoted phrase is present
+    dict with all query metadata (see field list below)
     """
     # Step 0: phrase auto-detection
     auto_phrased = auto_detect_phrases(raw_query) if auto_phrase else raw_query
@@ -147,24 +231,32 @@ def process_query(
     raw_phrases, free_text = parse_phrases(auto_phrased)
 
     # Step 2: spell correction on free text only
+    # Protected tokens (acronyms, years, digits) are excluded from correction.
     corrected_free = free_text
     if correct_spelling and vocabulary and free_text:
-        corrected_free = spell_correct(free_text.lower(), vocabulary, index=index)
+        corrected_free = _spell_correct_safe(free_text, vocabulary, index)
 
     # Steps 3–4: tokenise + stem free terms
-    tokens         = tokenize(corrected_free)
-    base_terms     = preprocess(tokens)
-    raw_lower      = [t.lower() for t in tokens]
+    tokens      = tokenize(corrected_free)
+    base_terms  = preprocess(tokens)
+    raw_lower   = [t.lower() for t in tokenize(free_text)]  # original raw tokens
 
-    # Step 5: synonym expansion
-    if use_synonyms and base_terms:
-        expanded_terms = expand_terms(base_terms, raw_lower, max_extra=4)
+    # Step 5: entity expansion (before synonym expansion)
+    # Use the ORIGINAL raw tokens (pre-correction) so IPL, NBA etc. are caught
+    original_raw_tokens = tokenize(free_text)
+    entity_expanded, entity_additions = _apply_entity_expansion(
+        original_raw_tokens, base_terms
+    )
+
+    # Step 6: synonym expansion (applied to entity-expanded list)
+    if use_synonyms and entity_expanded:
+        expanded_terms = expand_terms(entity_expanded, raw_lower, max_extra=4)
     else:
-        expanded_terms = list(base_terms)
+        expanded_terms = list(entity_expanded)
 
     expansions = [t for t in expanded_terms if t not in base_terms]
 
-    # Step 6: stem each quoted phrase independently
+    # Step 7: stem each quoted phrase independently
     stemmed_phrases: list = []
     for phrase in raw_phrases:
         ph_tokens  = tokenize(phrase)
@@ -188,9 +280,10 @@ def process_query(
         'terms':             expanded_terms,
         'base_terms':        base_terms,
         'expanded':          expansions,
-        'phrases':           stemmed_phrases,        # [[t1,t2], …] for positional check
-        'raw_phrases':       raw_phrases,            # ["original phrase", …]
+        'phrases':           stemmed_phrases,
+        'raw_phrases':       raw_phrases,
         'is_phrase_mode':    bool(stemmed_phrases),
+        'entity_expansions': entity_additions,
     }
 
 
@@ -206,7 +299,6 @@ def get_click_scores(query: str) -> dict:
     """
     if not query or len(query) < 3:
         return {}
-    # Use up to 3 significant words from the query for the match
     keywords = [w for w in query.lower().split() if len(w) > 3][:3]
     if not keywords:
         return {}
