@@ -5,6 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Crawl — IRSearch</title>
   <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .pack-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin:12px 0 4px;}
+    .pack-card{border:1.5px solid var(--border);border-radius:10px;padding:12px 14px;cursor:pointer;transition:.15s;background:#fff;text-align:left;}
+    .pack-card:hover{border-color:var(--link);background:#f0f7ff;}
+    .pack-card.selected{border-color:var(--link);background:#e8f0fe;box-shadow:0 0 0 3px rgba(66,133,244,.15);}
+    .pack-card input[type=radio]{display:none;}
+    .pack-icon{font-size:22px;margin-bottom:6px;}
+    .pack-name{font-weight:600;font-size:13px;color:var(--dark);}
+    .pack-desc{font-size:11px;color:var(--mid);margin-top:2px;}
+    .import-result{background:#e8f5e9;border:1px solid #a5d6a7;border-radius:10px;padding:16px 20px;margin-bottom:20px;}
+    .import-result h3{margin:0 0 8px;color:#1b5e20;font-size:15px;}
+    .imported-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;}
+    .imported-chip{background:#fff;border:1px solid #a5d6a7;border-radius:20px;padding:3px 10px;font-size:12px;color:#2e7d32;}
+    .divider-or{display:flex;align-items:center;gap:12px;margin:18px 0;color:var(--mid);font-size:13px;}
+    .divider-or::before,.divider-or::after{content:'';flex:1;height:1px;background:var(--border);}
+    .wiki-tabs{display:flex;gap:8px;margin-bottom:14px;}
+    .wiki-tab{padding:6px 16px;border-radius:20px;border:1.5px solid var(--border);background:#fff;cursor:pointer;font-size:13px;font-weight:500;color:var(--mid);transition:.15s;}
+    .wiki-tab.active{border-color:var(--link);background:#e8f0fe;color:var(--link);}
+    .tab-pane{display:none;}
+    .tab-pane.active{display:block;}
+  </style>
 </head>
 <body>
 
@@ -18,15 +39,14 @@
 </nav>
 
 <div class="page-content">
-  <h1 class="page-title">Web Crawler</h1>
-  <p class="page-subtitle">BFS crawler — explores pages level-by-level from seed URLs, extracts text and stores to NeonDB.</p>
+  <h1 class="page-title">Add Documents</h1>
+  <p class="page-subtitle">Expand your index using the Wikipedia API (instant) or a BFS web crawler.</p>
 
+  <!-- ── Alerts ── -->
   {% if success %}
   <div class="alert alert-success">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-      <polyline points="20 6 9 17 4 12"/>
-    </svg>
-    Successfully crawled and indexed <strong>{{ doc_count }}</strong> new documents.
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+    Crawled and indexed <strong>{{ doc_count }}</strong> new documents.
   </div>
   {% endif %}
 
@@ -39,6 +59,30 @@
   </div>
   {% endif %}
 
+  {% if wiki_result %}
+  <div class="import-result">
+    <h3>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="vertical-align:-2px;margin-right:5px"><polyline points="20 6 9 17 4 12"/></svg>
+      Wikipedia Import Complete
+    </h3>
+    <div style="font-size:13px;color:#2e7d32;">
+      <strong>{{ wiki_result.imported }}</strong> new articles imported &nbsp;·&nbsp;
+      <strong>{{ wiki_result.duplicates }}</strong> already in index &nbsp;·&nbsp;
+      <strong>{{ wiki_result.errors }}</strong> errors
+    </div>
+    {% if wiki_result.titles %}
+    <div class="imported-list">
+      {% for t in wiki_result.titles[:15] %}
+      <span class="imported-chip">{{ t }}</span>
+      {% endfor %}
+      {% if wiki_result.titles|length > 15 %}
+      <span class="imported-chip" style="background:#e8f5e9;">+{{ wiki_result.titles|length - 15 }} more</span>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {% if crawl_status and crawl_status.running %}
   <div class="crawl-banner" style="margin-bottom:20px;">
     <div class="spinner"></div>
@@ -46,13 +90,116 @@
   </div>
   {% endif %}
 
+
+  <!-- ══════════════════════════════════════════════════════
+       CARD 1 — Wikipedia Bulk Import
+  ═══════════════════════════════════════════════════════ -->
+  <div class="card">
+    <div class="card-title">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+      </svg>
+      Wikipedia Bulk Import
+      <span style="margin-left:8px;background:#e8f0fe;color:var(--link);font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;">FAST · No setup</span>
+    </div>
+    <p style="font-size:13px;color:var(--mid);margin:0 0 14px;">
+      Fetches full article text from Wikipedia's API directly — no dump files, no Google Drive.
+      Each topic pack adds ~20 high-quality articles in about 10 seconds.
+    </p>
+
+    <!-- Tab switcher -->
+    <div class="wiki-tabs">
+      <button class="wiki-tab active" onclick="switchTab('packs', this)">Topic Packs</button>
+      <button class="wiki-tab"        onclick="switchTab('custom', this)">Custom Topics</button>
+    </div>
+
+    <form method="post" action="/import/wikipedia" id="wiki-form">
+
+      <!-- Tab: Topic Packs -->
+      <div class="tab-pane active" id="tab-packs">
+        <div class="pack-grid">
+
+          <label class="pack-card" onclick="selectPack(this, 'information_retrieval')">
+            <input type="radio" name="pack" value="information_retrieval">
+            <div class="pack-icon">🔍</div>
+            <div class="pack-name">Info Retrieval</div>
+            <div class="pack-desc">BM25, TF-IDF, PageRank, crawlers…</div>
+          </label>
+
+          <label class="pack-card" onclick="selectPack(this, 'machine_learning')">
+            <input type="radio" name="pack" value="machine_learning">
+            <div class="pack-icon">🤖</div>
+            <div class="pack-name">Machine Learning</div>
+            <div class="pack-desc">Neural nets, NLP, transformers…</div>
+          </label>
+
+          <label class="pack-card" onclick="selectPack(this, 'computer_science')">
+            <input type="radio" name="pack" value="computer_science">
+            <div class="pack-icon">💻</div>
+            <div class="pack-name">Computer Science</div>
+            <div class="pack-desc">Algorithms, data structures, OS…</div>
+          </label>
+
+          <label class="pack-card" onclick="selectPack(this, 'science')">
+            <input type="radio" name="pack" value="science">
+            <div class="pack-icon">🔬</div>
+            <div class="pack-name">Science</div>
+            <div class="pack-desc">Physics, biology, chemistry…</div>
+          </label>
+
+          <label class="pack-card" onclick="selectPack(this, 'history')">
+            <input type="radio" name="pack" value="history">
+            <div class="pack-icon">🏛️</div>
+            <div class="pack-name">History</div>
+            <div class="pack-desc">World wars, empires, revolutions…</div>
+          </label>
+
+        </div>
+        <input type="hidden" name="custom_topics" value="">
+      </div>
+
+      <!-- Tab: Custom Topics -->
+      <div class="tab-pane" id="tab-custom">
+        <label>Enter Wikipedia article titles (one per line)</label>
+        <textarea name="custom_topics" id="custom_topics" style="height:120px;"
+          placeholder="Sitare University&#10;Indian Institutes of Technology&#10;University of Delhi&#10;BITS Pilani&#10;Anna University"></textarea>
+        <input type="hidden" name="pack" value="">
+        <p style="font-size:12px;color:var(--mid);margin:4px 0 0;">
+          Use exact Wikipedia article titles for best results. Tip: paste the title from en.wikipedia.org.
+        </p>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:14px;margin-top:16px;">
+        <div>
+          <label style="margin-bottom:4px;">Articles to import</label>
+          <select name="max_articles" style="width:auto;">
+            <option value="10">10 articles (~5 sec)</option>
+            <option value="20" selected>20 articles (~10 sec)</option>
+            <option value="30">30 articles (~15 sec)</option>
+            <option value="50">50 articles (~25 sec)</option>
+          </select>
+        </div>
+        <button type="submit" class="btn-primary" id="wiki-btn" style="margin-top:20px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          </svg>
+          Import from Wikipedia
+        </button>
+      </div>
+    </form>
+  </div>
+
+
+  <!-- ══════════════════════════════════════════════════════
+       CARD 2 — BFS Web Crawler
+  ═══════════════════════════════════════════════════════ -->
   <div class="card">
     <div class="card-title">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/>
         <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
       </svg>
-      Crawl Settings
+      BFS Web Crawler
     </div>
 
     <form method="post" action="/crawl" id="crawl-form">
@@ -95,21 +242,55 @@
     </form>
   </div>
 
+
+  <!-- ══════════════════════════════════════════════════════
+       CARD 3 — How It Works
+  ═══════════════════════════════════════════════════════ -->
   <div class="card">
     <div class="card-title">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
       </svg>
-      How It Works
+      Comparison
     </div>
-    <p style="font-size:13px;color:var(--mid);line-height:1.9;">
-      <strong style="color:var(--dark);">BFS URL Frontier</strong> — pages explored breadth-first using a deque queue.<br>
-      <strong style="color:var(--dark);">Duplicate detection</strong> — MD5 checksums prevent re-indexing identical content.<br>
-      <strong style="color:var(--dark);">Politeness</strong> — 0.8 s delay between requests avoids overloading servers.<br>
-      <strong style="color:var(--dark);">Storage</strong> — crawled pages saved to NeonDB PostgreSQL in real-time.<br>
-      <strong style="color:var(--dark);">Auto-index</strong> — inverted index rebuilt automatically after each crawl.
-    </p>
+    <table style="width:100%;font-size:13px;border-collapse:collapse;">
+      <thead>
+        <tr style="border-bottom:1px solid var(--border);">
+          <th style="text-align:left;padding:6px 8px;color:var(--mid);font-weight:500;">Method</th>
+          <th style="text-align:left;padding:6px 8px;color:var(--mid);font-weight:500;">Articles</th>
+          <th style="text-align:left;padding:6px 8px;color:var(--mid);font-weight:500;">Time</th>
+          <th style="text-align:left;padding:6px 8px;color:var(--mid);font-weight:500;">Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:8px;font-weight:600;color:var(--link);">Wikipedia API ★</td>
+          <td style="padding:8px;">10–50</td>
+          <td style="padding:8px;">5–25 sec</td>
+          <td style="padding:8px;color:var(--mid);">Clean text, instant, no setup</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:8px;">BFS Crawler</td>
+          <td style="padding:8px;">10–100</td>
+          <td style="padding:8px;">1–5 min</td>
+          <td style="padding:8px;color:var(--mid);">Any website, raw HTML parsing</td>
+        </tr>
+        <tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:8px;">Simple Wikipedia dump</td>
+          <td style="padding:8px;">240,000</td>
+          <td style="padding:8px;">1–2 hrs</td>
+          <td style="padding:8px;color:var(--mid);">wget + parse XML locally</td>
+        </tr>
+        <tr>
+          <td style="padding:8px;">Full Wikipedia (Colab)</td>
+          <td style="padding:8px;">6.8 million</td>
+          <td style="padding:8px;">Hours</td>
+          <td style="padding:8px;color:var(--mid);">Google Colab + Drive workflow</td>
+        </tr>
+      </tbody>
+    </table>
   </div>
+
 </div>
 
 <footer class="site-footer">
@@ -118,11 +299,36 @@
 </footer>
 
 <script>
+  // Crawl form spinner
   document.getElementById('crawl-form').addEventListener('submit', function() {
     const btn = document.getElementById('crawl-btn');
     btn.innerHTML = '<div class="spinner"></div> Crawling…';
     btn.disabled = true;
   });
+
+  // Wiki import spinner
+  document.getElementById('wiki-form').addEventListener('submit', function() {
+    const btn = document.getElementById('wiki-btn');
+    btn.innerHTML = '<div class="spinner"></div> Importing…';
+    btn.disabled = true;
+  });
+
+  // Pack card selection
+  function selectPack(card, value) {
+    document.querySelectorAll('.pack-card').forEach(c => c.classList.remove('selected'));
+    card.classList.add('selected');
+    card.querySelector('input[type=radio]').checked = true;
+    document.querySelector('#tab-packs input[name=pack]') &&
+      (document.querySelector('#tab-packs input[name=pack]').value = value);
+  }
+
+  // Tab switching
+  function switchTab(tab, btn) {
+    document.querySelectorAll('.wiki-tab').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + tab).classList.add('active');
+  }
 </script>
 </body>
 </html>

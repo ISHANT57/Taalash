@@ -381,6 +381,48 @@ def crawl():
                            crawl_status=_crawl_status)
 
 
+@app.route('/import/wikipedia', methods=['POST'])
+def import_wikipedia():
+    """
+    Bulk-import Wikipedia articles via the wikipedia API package.
+    Accepts either a named topic pack or a custom list of article titles.
+    No dump files or Google Drive needed — fetches live from Wikipedia.
+    """
+    from importer.wikipedia_import import (
+        import_topic_pack, import_custom_topics, TOPIC_PACKS
+    )
+
+    pack        = request.form.get('pack', '').strip()
+    custom_raw  = request.form.get('custom_topics', '').strip()
+    max_arts    = int(request.form.get('max_articles', 20))
+
+    try:
+        if custom_raw:
+            result = import_custom_topics(custom_raw, max_articles=max_arts)
+        elif pack and pack in TOPIC_PACKS:
+            result = import_topic_pack(pack, max_articles=max_arts)
+        else:
+            return render_template('crawl.html',
+                                   error='Select a topic pack or enter custom topics.',
+                                   crawl_status=_crawl_status)
+
+        # Rebuild index with the new articles
+        if result['imported'] > 0:
+            build_index()
+            _reload_index()
+
+        return render_template(
+            'crawl.html',
+            wiki_result=result,
+            crawl_status=_crawl_status,
+        )
+
+    except Exception as e:
+        return render_template('crawl.html',
+                               error=f'Import error: {e}',
+                               crawl_status=_crawl_status)
+
+
 @app.route('/reindex', methods=['POST'])
 def reindex():
     build_index()
