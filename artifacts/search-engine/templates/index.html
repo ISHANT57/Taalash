@@ -3,108 +3,175 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>IR Search Engine</title>
+  <title>IRSearch</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <div class="home-wrapper">
-    <div class="logo">IR<span>Search</span></div>
 
-    <div class="search-box-wrapper">
-      <form class="search-form" action="/search" method="get" autocomplete="off">
-        <input
-          type="text"
-          name="q"
-          id="search-input"
-          class="search-input"
-          placeholder="Search indexed documents..."
-          autofocus
-        >
-        <button type="submit" class="search-btn" title="Search">&#128269;</button>
-        <div class="suggestions-box" id="suggestions-box"></div>
+  <nav class="home-nav">
+    <a href="/admin">Analytics</a>
+    <a href="/crawl">Crawl</a>
+  </nav>
+
+  <div class="home-body">
+
+    <!-- Colourful Google-style logo -->
+    <div class="home-logo logo">
+      <span class="l1">I</span><span class="l2">R</span><span class="l3">S</span><span class="l4">e</span><span class="l5">a</span><span class="l6">r</span><span class="l7">c</span><span class="l8">h</span>
+    </div>
+
+    <!-- Search bar -->
+    <div class="searchbar-wrap">
+      <form action="/search" method="get" id="home-form" autocomplete="off">
+        <div class="searchbar" id="searchbar">
+          <!-- Search icon -->
+          <svg class="icon-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+
+          <input type="text" name="q" id="q" placeholder="Search the web"
+                 autofocus spellcheck="false">
+
+          <!-- Clear -->
+          <button type="button" class="clear-btn" onclick="clearInput()" title="Clear">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+
+          <!-- Voice -->
+          <button type="button" class="voice-btn" title="Voice search">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Autocomplete -->
+        <div class="ac-dropdown" id="ac-dropdown"></div>
       </form>
     </div>
 
-    <div class="home-stats">
-      Searching across
-      <strong id="doc-count">{{ stats.documents_indexed }}</strong> documents &nbsp;·&nbsp;
-      <strong>{{ stats.unique_terms }}</strong> indexed terms &nbsp;·&nbsp;
-      <strong>{{ stats.total_queries }}</strong> queries served
+    <!-- Buttons -->
+    <div class="search-btns">
+      <button type="submit" form="home-form" class="btn-search">IRSearch</button>
+      <button type="button" class="btn-search" onclick="feelingLucky()">I'm Feeling Lucky</button>
     </div>
 
-    {% if crawl_status and crawl_status.running %}
-    <div id="crawl-banner" style="margin-top:1rem;padding:8px 18px;background:#e8f0fe;border:1px solid #1a73e8;border-radius:8px;font-size:0.85rem;color:#1a73e8;">
-      &#9881; <span id="crawl-msg">{{ crawl_status.message }}</span>
+    <!-- Stats line -->
+    <div class="home-links" style="margin-top:28px;">
+      <span id="doc-count">{{ stats.documents_indexed }}</span> documents &nbsp;·&nbsp;
+      <span id="term-count">{{ stats.unique_terms }}</span> indexed terms &nbsp;·&nbsp;
+      <span>{{ stats.total_queries }}</span> queries served
     </div>
-    {% elif crawl_status and crawl_status.message %}
-    <div style="margin-top:1rem;padding:8px 18px;background:#e6f4ea;border:1px solid #0d652d;border-radius:8px;font-size:0.85rem;color:#0d652d;">
-      &#10003; {{ crawl_status.message }}
+
+    <!-- Crawl status banner -->
+    {% if crawl_status and (crawl_status.running or crawl_status.message) %}
+    <div class="crawl-banner {% if not crawl_status.running %}done{% endif %}" id="crawl-banner">
+      {% if crawl_status.running %}<div class="spinner"></div>{% else %}
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+        <polyline points="20 6 9 17 4 12"/>
+      </svg>
+      {% endif %}
+      <span id="crawl-msg">{{ crawl_status.message }}</span>
     </div>
     {% endif %}
 
-    <div style="margin-top:2rem; display:flex; gap:12px;">
-      <a href="/crawl" class="btn btn-outline" style="font-size:0.85rem; padding:8px 18px;">
-        &#127760; Crawl URLs
-      </a>
-      <a href="/admin" class="btn btn-outline" style="font-size:0.85rem; padding:8px 18px;">
-        &#128202; Analytics
-      </a>
-    </div>
-
-    <p style="margin-top:3rem; font-size:0.8rem; color:#aaa;">
-      Built on IR principles &mdash; TF&#8209;IDF &middot; Cosine Similarity &middot; Inverted Index &middot; PageRank
-    </p>
   </div>
 
-  <script>
-    // Poll crawl status while running
-    (function pollCrawl() {
-      const banner = document.getElementById('crawl-banner');
-      const msg    = document.getElementById('crawl-msg');
-      if (!banner) return;
-      setTimeout(function tick() {
-        fetch('/api/crawl-status').then(r => r.json()).then(d => {
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div>Built on IR principles — TF&#8209;IDF · Cosine Similarity · Inverted Index · PageRank</div>
+    <div>
+      <a href="/crawl">Crawl</a>
+      <a href="/admin">Analytics</a>
+      <a href="/api/stats">API</a>
+    </div>
+  </footer>
+
+<script>
+  function clearInput() {
+    document.getElementById('q').value = '';
+    document.getElementById('q').focus();
+    document.getElementById('ac-dropdown').classList.remove('open');
+  }
+
+  function feelingLucky() {
+    const q = document.getElementById('q').value.trim();
+    if (q) window.location = '/search?q=' + encodeURIComponent(q) + '&lucky=1';
+  }
+
+  // Autocomplete
+  const qInput = document.getElementById('q');
+  const acBox  = document.getElementById('ac-dropdown');
+  let acTimer;
+
+  qInput.addEventListener('input', () => {
+    clearTimeout(acTimer);
+    const v = qInput.value.trim();
+    if (v.length < 2) { acBox.classList.remove('open'); return; }
+    acTimer = setTimeout(() => {
+      fetch('/api/suggest?q=' + encodeURIComponent(v))
+        .then(r => r.json()).then(items => {
+          if (!items.length) { acBox.classList.remove('open'); return; }
+          acBox.innerHTML = items.map(s => `
+            <div class="ac-item" onclick="selectSuggestion('${s.replace(/'/g,"\\'")}')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              ${s}
+            </div>`).join('');
+          acBox.classList.add('open');
+        });
+    }, 180);
+  });
+
+  function selectSuggestion(s) {
+    qInput.value = s;
+    acBox.classList.remove('open');
+    document.getElementById('home-form').submit();
+  }
+
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.searchbar-wrap')) acBox.classList.remove('open');
+  });
+
+  // Poll crawl status
+  (function pollCrawl() {
+    const banner = document.getElementById('crawl-banner');
+    const msg    = document.getElementById('crawl-msg');
+    if (!banner) return;
+    {% if crawl_status and crawl_status.running %}
+    function tick() {
+      fetch('/api/crawl-status')
+        .then(r => { if (!r.ok) throw new Error('not ok'); return r.json(); })
+        .then(d => {
+          if (msg) msg.textContent = d.message;
           if (d.running) {
-            if (msg) msg.textContent = d.message;
             setTimeout(tick, 3000);
           } else {
-            banner.style.background = '#e6f4ea';
-            banner.style.borderColor = '#0d652d';
-            banner.style.color = '#0d652d';
-            if (msg) msg.textContent = '✓ ' + d.message;
-            fetch('/api/stats').then(r=>r.json()).then(s=>{
-              const el = document.getElementById('doc-count');
-              if (el) el.textContent = s.documents_indexed;
-            });
+            banner.classList.add('done');
+            const sp = banner.querySelector('.spinner');
+            if (sp) sp.style.display = 'none';
+            fetch('/api/stats').then(r => r.json()).then(s => {
+              const dc = document.getElementById('doc-count');
+              const tc = document.getElementById('term-count');
+              if (dc) dc.textContent = s.documents_indexed;
+              if (tc) tc.textContent = s.unique_terms;
+            }).catch(() => {});
           }
-        });
-      }, 3000);
-    })();
+        }).catch(() => setTimeout(tick, 5000));
+    }
+    setTimeout(tick, 3000);
+    {% endif %}
+  })();
 
-    const input = document.getElementById('search-input');
-    const box   = document.getElementById('suggestions-box');
-    let timer;
-
-    input.addEventListener('input', () => {
-      clearTimeout(timer);
-      const q = input.value.trim();
-      if (q.length < 2) { box.style.display = 'none'; return; }
-      timer = setTimeout(() => {
-        fetch('/api/suggest?q=' + encodeURIComponent(q))
-          .then(r => r.json())
-          .then(data => {
-            if (!data.length) { box.style.display = 'none'; return; }
-            box.innerHTML = data.map(s =>
-              `<div class="suggestion-item" onclick="document.querySelector('[name=q]').value='${s}';document.querySelector('form').submit()">${s}</div>`
-            ).join('');
-            box.style.display = 'block';
-          });
-      }, 200);
-    });
-
-    document.addEventListener('click', e => {
-      if (!e.target.closest('.search-form')) box.style.display = 'none';
-    });
-  </script>
+  // Submit on Enter
+  qInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { acBox.classList.remove('open'); document.getElementById('home-form').submit(); }
+  });
+</script>
 </body>
 </html>

@@ -3,133 +3,249 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{{ query }} — IRSearch</title>
+  <title>{{ query }} - IRSearch</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 
-  <!-- Sticky header with search bar -->
-  <header class="results-header">
-    <a href="/" class="results-logo">IR<span>Search</span></a>
-    <form class="search-form" action="/search" method="get" autocomplete="off" style="flex:1;max-width:600px;position:relative;">
-      <input
-        type="text"
-        name="q"
-        id="search-input"
-        class="search-input"
-        value="{{ query }}"
-      >
-      <button type="submit" class="search-btn">&#128269;</button>
-      <div class="suggestions-box" id="suggestions-box"></div>
-    </form>
-    <a href="/admin" style="font-size:0.82rem;color:#5f6368;white-space:nowrap;">Analytics</a>
-  </header>
+<!-- ── Sticky header ── -->
+<header class="results-header">
+  <div class="results-header-top">
+    <a href="/" class="results-logo logo">
+      <span class="l1">I</span><span class="l2">R</span><span class="l3">S</span><span class="l4">e</span><span class="l5">a</span><span class="l6">r</span><span class="l7">c</span><span class="l8">h</span>
+    </a>
 
-  <div class="results-body">
+    <div class="results-searchbar-wrap">
+      <form action="/search" method="get" id="results-form" autocomplete="off">
+        <div class="searchbar">
+          <svg class="icon-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input type="text" name="q" id="q" value="{{ query }}" spellcheck="false">
+          <button type="button" class="clear-btn" onclick="document.getElementById('q').value='';document.getElementById('q').focus()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+          <button type="button" class="voice-btn">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
+            </svg>
+          </button>
+        </div>
+        <div class="ac-dropdown" id="ac-dropdown"></div>
+      </form>
+    </div>
 
-    <!-- Spell correction notice -->
+    <div class="header-actions">
+      <a href="/admin">Analytics</a>
+      <a href="/crawl">Crawl</a>
+    </div>
+  </div>
+
+  <!-- Filter tabs -->
+  <div class="results-tabs">
+    <a class="tab active" href="/search?q={{ query | urlencode }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+      </svg>
+      All
+    </a>
+    <a class="tab" href="/crawl">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+      </svg>
+      Index
+    </a>
+    <a class="tab" href="/admin">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/>
+        <line x1="6" y1="20" x2="6" y2="14"/>
+      </svg>
+      Analytics
+    </a>
+  </div>
+</header>
+
+<!-- ── Results body ── -->
+<div class="results-body">
+  <div class="results-main">
+
     {% if was_corrected %}
-    <div class="correction-note">
-      Showing results for <strong>{{ corrected }}</strong> &mdash;
-      <a href="/search?q={{ query | urlencode }}&nocorrect=1">search for original</a>
+    <div class="correction-bar">
+      <span class="showing">Showing results for </span>
+      <a href="/search?q={{ corrected | urlencode }}"><em>{{ corrected }}</em></a><br>
+      <span class="showing" style="font-size:13px;">Search instead for </span>
+      <a href="/search?q={{ query | urlencode }}&nocorrect=1" style="font-size:13px;">{{ query }}</a>
     </div>
     {% endif %}
 
-    <!-- Evaluation metrics (shown when ground truth exists) -->
-    {% if eval_metrics and eval_metrics.get('precision') is not none %}
-    <div class="eval-box">
-      <strong>Evaluation (IR metrics):</strong>
-      &nbsp; Precision: <strong>{{ eval_metrics.precision }}</strong>
-      &nbsp;&middot;&nbsp; Recall: <strong>{{ eval_metrics.recall }}</strong>
-      &nbsp;&middot;&nbsp; F1: <strong>{{ eval_metrics.f1 }}</strong>
-      &nbsp;&middot;&nbsp; P@5: <strong>{{ eval_metrics.precision_at_5 }}</strong>
-      &nbsp;&middot;&nbsp; {{ eval_metrics.relevant_retrieved }} / {{ eval_metrics.relevant_total }} relevant docs found
+    <div class="results-meta">
+      About <strong>{{ results | length }}</strong> result{{ 's' if results | length != 1 }}
+      &nbsp;·&nbsp; ranked by TF‑IDF cosine similarity
     </div>
-    {% endif %}
 
-    <!-- Results count -->
-    <p class="results-meta">
-      About <strong>{{ results | length }}</strong> result{{ 's' if results | length != 1 }} for
-      &ldquo;<em>{{ query }}</em>&rdquo;
-      &nbsp;&middot;&nbsp; Ranked by TF&#8209;IDF cosine similarity
-    </p>
-
-    <!-- Result list -->
     {% if results %}
       {% for r in results %}
-      <div class="result-item" onclick="recordClick({{ query_id }}, {{ r.doc_id }}, '{{ r.url }}')">
-        <div class="result-url">{{ r.url }}</div>
-        <a class="result-title" href="{{ r.url }}" target="_blank" rel="noopener">
+      <div class="result-card" id="card-{{ r.doc_id }}">
+
+        <!-- Site info row -->
+        <div class="result-site">
+          <div class="result-favicon">
+            <img src="https://www.google.com/s2/favicons?domain={{ r.url }}&sz=16"
+                 onerror="this.style.display='none'" alt="">
+          </div>
+          <div>
+            <div class="result-source">{{ r.url.split('/')[2] if '/' in r.url else r.url }}</div>
+            <div class="result-url-text">{{ r.url[:80] }}{{ '…' if r.url|length > 80 }}</div>
+          </div>
+        </div>
+
+        <!-- Title -->
+        <div class="result-title"
+             onclick="recordClick({{ query_id }}, {{ r.doc_id }}, '{{ r.url | replace("'", "\\'") }}')">
           {{ r.title or r.url }}
-        </a>
+        </div>
+
+        <!-- Snippet with highlighted terms -->
         <div class="result-snippet">{{ r.snippet | highlight(query_terms) | safe }}</div>
-        <div class="result-score">
-          Relevance score: {{ r.score }}
-          &nbsp;&middot;&nbsp;
-          <button
-            onclick="event.stopPropagation(); markRelevant({{ query_id }}, {{ r.doc_id }}, this)"
-            style="background:none;border:none;cursor:pointer;font-size:0.75rem;color:#1a73e8;padding:0;"
-            title="Mark as relevant (ground truth for evaluation)"
-          >&#10003; Mark relevant</button>
+
+        <!-- Score + mark relevant -->
+        <div style="display:flex; align-items:center; gap:14px; margin-top:4px;">
+          <span class="result-score-badge">Relevance: {{ r.score }}</span>
+          <button class="mark-btn" id="mark-{{ r.doc_id }}"
+                  onclick="markRelevant('{{ query | replace("'","\\'")}}'  , {{ r.doc_id }}, this)">
+            ✓ Mark relevant
+          </button>
         </div>
       </div>
       {% endfor %}
+
+      <!-- Pagination feel -->
+      <div class="pagination">
+        <div class="page-logo logo" style="font-size:1.8rem;">
+          <span class="l1">I</span><span class="l2">R</span><span class="l3">S</span><span class="l4">e</span><span class="l5">a</span><span class="l6">r</span><span class="l7">c</span><span class="l8">h</span>
+        </div>
+        <button class="page-btn current">1</button>
+        <button class="page-btn" style="color:#5f6368;pointer-events:none;">2</button>
+        <button class="page-btn" style="color:#5f6368;pointer-events:none;">3</button>
+        <button class="page-btn" style="color:var(--link);">Next &rsaquo;</button>
+      </div>
+
     {% else %}
       <div class="no-results">
         <h2>No results found for &ldquo;{{ query }}&rdquo;</h2>
-        <p>Try different keywords, or <a href="/crawl">crawl new URLs</a> to expand the index.</p>
+        <p>Try different keywords, or <a href="/crawl">crawl more URLs</a> to expand the index.</p>
       </div>
     {% endif %}
 
   </div>
 
-  <script>
-    // Autocomplete
-    const input = document.getElementById('search-input');
-    const box   = document.getElementById('suggestions-box');
-    let timer;
-    input.addEventListener('input', () => {
-      clearTimeout(timer);
-      const q = input.value.trim();
-      if (q.length < 2) { box.style.display = 'none'; return; }
-      timer = setTimeout(() => {
-        fetch('/api/suggest?q=' + encodeURIComponent(q))
-          .then(r => r.json())
-          .then(data => {
-            if (!data.length) { box.style.display = 'none'; return; }
-            box.innerHTML = data.map(s =>
-              `<div class="suggestion-item" onclick="document.querySelector('[name=q]').value='${s}';document.querySelector('form').submit()">${s}</div>`
-            ).join('');
-            box.style.display = 'block';
-          });
-      }, 200);
-    });
-    document.addEventListener('click', e => {
-      if (!e.target.closest('.search-form')) box.style.display = 'none';
-    });
+  <!-- ── Sidebar ── -->
+  <aside class="results-sidebar">
 
-    // Record click (implicit relevance signal)
-    function recordClick(queryId, docId, url) {
-      fetch('/api/click', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({query_id: queryId, doc_id: docId})
-      });
-    }
+    {% if eval_metrics and eval_metrics.get('precision') is not none %}
+    <div class="eval-card">
+      <h3>IR Evaluation Metrics</h3>
+      <div class="eval-row"><span>Precision</span><span>{{ eval_metrics.precision }}</span></div>
+      <div class="eval-row"><span>Recall</span><span>{{ eval_metrics.recall }}</span></div>
+      <div class="eval-row"><span>F1 Score</span><span>{{ eval_metrics.f1 }}</span></div>
+      <div class="eval-row"><span>P@5</span><span>{{ eval_metrics.precision_at_5 }}</span></div>
+      <div class="eval-row" style="border-top:1px solid var(--border);margin-top:6px;padding-top:6px;">
+        <span>Relevant found</span>
+        <span>{{ eval_metrics.relevant_retrieved }}/{{ eval_metrics.relevant_total }}</span>
+      </div>
+    </div>
+    {% elif eval_metrics and eval_metrics.get('note') %}
+    <div class="eval-card">
+      <h3>IR Evaluation</h3>
+      <p style="font-size:12px;color:var(--mid);line-height:1.6;">
+        Mark results as relevant below to enable Precision &amp; Recall scoring for this query.
+      </p>
+    </div>
+    {% endif %}
 
-    // Mark document as relevant (ground truth for precision/recall)
-    function markRelevant(queryId, docId, btn) {
-      const query = new URLSearchParams(location.search).get('q') || '';
-      fetch('/api/relevant', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({query: query, doc_id: docId})
-      }).then(() => {
-        btn.textContent = '✓ Marked';
-        btn.style.color = '#0d652d';
-        btn.disabled = true;
-      });
-    }
-  </script>
+    <div class="eval-card">
+      <h3>Query Pipeline</h3>
+      <p style="font-size:12px;color:var(--mid);line-height:1.8;">
+        <strong>Terms:</strong> {% if query_terms %}{{ query_terms | join(', ') }}{% else %}—{% endif %}<br>
+        <strong>Model:</strong> TF-IDF Vector Space<br>
+        <strong>Ranker:</strong> Cosine Similarity<br>
+        <strong>Results:</strong> {{ results | length }}
+      </p>
+    </div>
+
+  </aside>
+</div>
+
+<!-- Footer -->
+<footer class="site-footer">
+  <div>TF&#8209;IDF · Cosine Similarity · Inverted Index · PageRank</div>
+  <div>
+    <a href="/">Home</a>
+    <a href="/crawl">Crawl</a>
+    <a href="/admin">Analytics</a>
+  </div>
+</footer>
+
+<script>
+  // Autocomplete
+  const qInput = document.getElementById('q');
+  const acBox  = document.getElementById('ac-dropdown');
+  let acTimer;
+
+  qInput.addEventListener('input', () => {
+    clearTimeout(acTimer);
+    const v = qInput.value.trim();
+    if (v.length < 2) { acBox.classList.remove('open'); return; }
+    acTimer = setTimeout(() => {
+      fetch('/api/suggest?q=' + encodeURIComponent(v))
+        .then(r => r.json()).then(items => {
+          if (!items.length) { acBox.classList.remove('open'); return; }
+          acBox.innerHTML = items.map(s => `
+            <div class="ac-item" onclick="selectAC('${s.replace(/'/g,"\\'")}')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>${s}
+            </div>`).join('');
+          acBox.classList.add('open');
+        });
+    }, 180);
+  });
+
+  function selectAC(s) {
+    qInput.value = s;
+    acBox.classList.remove('open');
+    document.getElementById('results-form').submit();
+  }
+
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.results-searchbar-wrap')) acBox.classList.remove('open');
+  });
+
+  // Click tracking
+  function recordClick(queryId, docId, url) {
+    fetch('/api/click', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({query_id: queryId, doc_id: docId})
+    });
+    window.open(url, '_blank');
+  }
+
+  // Mark relevant
+  function markRelevant(query, docId, btn) {
+    fetch('/api/relevant', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({query: query, doc_id: docId})
+    }).then(() => {
+      btn.textContent = '✓ Marked relevant';
+      btn.classList.add('marked');
+    });
+  }
+</script>
 </body>
 </html>

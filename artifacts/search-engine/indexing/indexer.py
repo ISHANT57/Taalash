@@ -8,6 +8,8 @@ import math
 import os
 from collections import defaultdict
 
+import psycopg2.extras
+
 from database.db import get_connection
 from indexing.tokenizer import tokenize
 from indexing.preprocessing import preprocess
@@ -53,10 +55,19 @@ def build_index(documents: list = None) -> dict:
             tf = len(positions) / total_terms
             inverted_index[term][doc_id] = {'tf': round(tf, 6), 'positions': positions}
 
-            c.execute(
-                'INSERT INTO inverted_index (term, doc_id, tf, positions) VALUES (%s, %s, %s, %s)',
-                (term, doc_id, round(tf, 6), json.dumps(positions))
-            )
+    # Batch insert all postings in one round-trip
+    rows = []
+    for term, postings in inverted_index.items():
+        for doc_id, info in postings.items():
+            rows.append((term, doc_id, info['tf'], json.dumps(info['positions'])))
+
+    if rows:
+        psycopg2.extras.execute_values(
+            c,
+            'INSERT INTO inverted_index (term, doc_id, tf, positions) VALUES %s',
+            rows,
+            page_size=500
+        )
 
     conn.commit()
     conn.close()
