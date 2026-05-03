@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Query History — IRSearch</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .history-filters { display:flex; gap:10px; align-items:flex-end; margin-bottom:20px; }
+    .history-filters input { flex:1; margin:0; }
+    .zero-badge  { background:#fce8e6; color:#c5221f; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600; }
+    .high-ctr    { color:#137333; font-weight:600; }
+    .q-link      { color:var(--link); font-weight:500; }
+    .q-link:hover{ text-decoration:underline; }
+    .ts          { color:var(--mid); font-size:12px; white-space:nowrap; }
+    .click-chip  { display:inline-block; background:#e8f0fe; color:#1a73e8; padding:1px 7px; border-radius:10px; font-size:11px; }
+    .pagination-row { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:20px; flex-wrap:wrap; }
+    .pag-btn { padding:6px 12px; border:1px solid var(--border); border-radius:4px; font-size:13px; color:var(--mid); background:#fff; cursor:pointer; text-decoration:none; }
+    .pag-btn:hover { background:var(--hover); }
+    .pag-btn.active { background:#e8f0fe; color:var(--link); border-color:var(--link); font-weight:600; pointer-events:none; }
+    .pag-btn.disabled { opacity:.4; pointer-events:none; }
+  </style>
+</head>
+<body>
+
+<nav class="page-nav">
+  <a href="/" class="nav-logo logo">
+    <span class="l1">I</span><span class="l2">R</span><span class="l3">S</span><span class="l4">e</span><span class="l5">a</span><span class="l6">r</span><span class="l7">c</span><span class="l8">h</span>
+  </a>
+  <a href="/"          class="nav-tab">Home</a>
+  <a href="/crawl"     class="nav-tab">Crawl</a>
+  <a href="/docs"      class="nav-tab">Documents</a>
+  <a href="/history"   class="nav-tab active">History</a>
+  <a href="/admin"     class="nav-tab">Analytics</a>
+  <a href="/visualize" class="nav-tab">How It Works</a>
+</nav>
+
+<div class="page-content" style="max-width:1000px;">
+
+  <h1 class="page-title">Query History</h1>
+  <p class="page-subtitle">Every search made through this engine — with click-through counts and result metrics.</p>
+
+  <!-- Search filter -->
+  <form method="get" action="/history" id="filter-form">
+    <div class="history-filters">
+      <input type="text" name="q" value="{{ search }}" placeholder="Filter queries…"
+             onkeydown="if(event.key==='Enter'){this.form.submit()}">
+      <input type="hidden" name="page" value="1">
+      <button type="submit" class="btn-primary">Filter</button>
+      {% if search %}<a href="/history" class="btn-secondary" style="text-decoration:none;">Clear</a>{% endif %}
+    </div>
+  </form>
+
+  <!-- Summary stats -->
+  <div class="stats-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:20px;">
+    <div class="stat-card">
+      <div class="stat-num">{{ total }}</div>
+      <div class="stat-lbl">Total queries{% if search %} (filtered){% endif %}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-num">{{ rows | selectattr('result_count', 'gt', 0) | list | length }}</div>
+      <div class="stat-lbl">With results (this page)</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-num">{{ rows | selectattr('result_count', 'equalto', 0) | list | length }}</div>
+      <div class="stat-lbl">Zero results (this page)</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-num">{{ rows | sum(attribute='clicks') }}</div>
+      <div class="stat-lbl">Clicks (this page)</div>
+    </div>
+  </div>
+
+  <div class="card" style="padding:0;overflow:hidden;">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Query</th>
+          <th>Time</th>
+          <th>Results</th>
+          <th>Clicks</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if rows %}
+          {% set offset = (page - 1) * 50 %}
+          {% for r in rows %}
+          <tr>
+            <td style="color:var(--mid);width:36px;">{{ offset + loop.index }}</td>
+            <td>
+              <a href="/search?q={{ r.query | urlencode }}" class="q-link">{{ r.query }}</a>
+            </td>
+            <td class="ts">{{ r.timestamp | string | truncate(16, True, '') }}</td>
+            <td>
+              {% if r.result_count == 0 %}
+                <span class="zero-badge">0</span>
+              {% else %}
+                {{ r.result_count }}
+              {% endif %}
+            </td>
+            <td>
+              {% if r.clicks > 0 %}
+                <span class="click-chip">{{ r.clicks }} click{{ 's' if r.clicks != 1 }}</span>
+              {% else %}
+                <span style="color:var(--light);">—</span>
+              {% endif %}
+            </td>
+            <td style="white-space:nowrap;">
+              <a href="/search?q={{ r.query | urlencode }}" style="font-size:12px;color:var(--link);">Search</a>
+              &nbsp;·&nbsp;
+              <a href="/compare?q={{ r.query | urlencode }}" style="font-size:12px;color:var(--mid);">Compare</a>
+            </td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr><td colspan="6" style="text-align:center;padding:32px;color:var(--mid);">
+            No queries found{% if search %} matching "{{ search }}"{% endif %}.
+          </td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Pagination -->
+  {% if total_pages > 1 %}
+  <div class="pagination-row">
+    <a href="/history?page={{ page-1 }}&q={{ search }}"
+       class="pag-btn {{ 'disabled' if page <= 1 }}">← Prev</a>
+    {% for p in range([1, page-2]|max, [total_pages+1, page+3]|min) %}
+    <a href="/history?page={{ p }}&q={{ search }}"
+       class="pag-btn {{ 'active' if p == page }}">{{ p }}</a>
+    {% endfor %}
+    <a href="/history?page={{ page+1 }}&q={{ search }}"
+       class="pag-btn {{ 'disabled' if page >= total_pages }}">Next →</a>
+  </div>
+  {% endif %}
+
+</div>
+
+<footer class="site-footer">
+  <div>TF&#8209;IDF · BM25 · Click Re-ranking · Inverted Index</div>
+  <div><a href="/">Home</a><a href="/admin">Analytics</a><a href="/docs">Documents</a></div>
+</footer>
+
+</body>
+</html>

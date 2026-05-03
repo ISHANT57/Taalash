@@ -50,6 +50,7 @@ def rank(
     phrase_terms: list = None,
     total_docs: int = None,        # N for Robertson BM25 IDF
     base_query_terms: list = None, # original query terms WITHOUT synonym expansion
+    weights: tuple = (0.50, 0.15, 0.25, 0.10),  # (bm25, cosine, title, phrase)
 ) -> list:
     """
     Rank documents by combined BM25 + Cosine + Title + Phrase score.
@@ -140,14 +141,14 @@ def rank(
     phrase_n = _normalise(phrase_raw)
 
     # ── 6. Combine with explicit weights ──────────────────────────────────
-    #   Final = 0.50 * BM25 + 0.15 * Cosine + 0.25 * Title + 0.10 * Phrase
+    w_bm25, w_cosine, w_title, w_phrase = weights
     combined: dict = {}
     for doc_id in docs:
         score = (
-            0.50 * bm25_n.get(doc_id,   0.0)
-          + 0.15 * cosine_n.get(doc_id, 0.0)
-          + 0.25 * title_n.get(doc_id,  0.0)
-          + 0.10 * phrase_n.get(doc_id, 0.0)
+            w_bm25   * bm25_n.get(doc_id,   0.0)
+          + w_cosine * cosine_n.get(doc_id, 0.0)
+          + w_title  * title_n.get(doc_id,  0.0)
+          + w_phrase * phrase_n.get(doc_id, 0.0)
         )
         combined[doc_id] = score
 

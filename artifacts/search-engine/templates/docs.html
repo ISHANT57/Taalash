@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Document Browser — IRSearch</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .docs-filters { display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; margin-bottom:20px; }
+    .docs-filters .filter-group { display:flex; flex-direction:column; gap:4px; }
+    .docs-filters label { font-size:12px; color:var(--mid); margin:0; font-weight:500; }
+    .docs-filters input, .docs-filters select { margin:0; width:auto; }
+    .doc-row td { vertical-align:top; }
+    .doc-title { font-weight:500; color:var(--link); font-size:14px; }
+    .doc-title:hover { text-decoration:underline; }
+    .doc-url { font-size:11px; color:var(--url); margin-top:2px; }
+    .doc-domain { font-size:11px; background:var(--hover); color:var(--mid);
+                  padding:2px 7px; border-radius:10px; white-space:nowrap; }
+    .word-bar { width:80px; height:6px; background:var(--border); border-radius:3px; overflow:hidden; display:inline-block; vertical-align:middle; margin-right:5px; }
+    .word-fill { height:100%; background:var(--blue); border-radius:3px; }
+    .total-badge { background:#e8f0fe; color:#1a73e8; padding:3px 10px; border-radius:20px; font-size:13px; font-weight:600; }
+    .pagination-row { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:20px; flex-wrap:wrap; }
+    .pag-btn { padding:6px 12px; border:1px solid var(--border); border-radius:4px; font-size:13px;
+               color:var(--mid); background:#fff; cursor:pointer; text-decoration:none; }
+    .pag-btn:hover { background:var(--hover); }
+    .pag-btn.active { background:#e8f0fe; color:var(--link); border-color:var(--link); font-weight:600; pointer-events:none; }
+    .pag-btn.disabled { opacity:.4; pointer-events:none; }
+  </style>
+</head>
+<body>
+
+<nav class="page-nav">
+  <a href="/" class="nav-logo logo">
+    <span class="l1">I</span><span class="l2">R</span><span class="l3">S</span><span class="l4">e</span><span class="l5">a</span><span class="l6">r</span><span class="l7">c</span><span class="l8">h</span>
+  </a>
+  <a href="/"          class="nav-tab">Home</a>
+  <a href="/crawl"     class="nav-tab">Crawl</a>
+  <a href="/docs"      class="nav-tab active">Documents</a>
+  <a href="/history"   class="nav-tab">History</a>
+  <a href="/admin"     class="nav-tab">Analytics</a>
+  <a href="/visualize" class="nav-tab">How It Works</a>
+</nav>
+
+<div class="page-content" style="max-width:1000px;">
+
+  <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:16px;">
+    <div>
+      <h1 class="page-title">Document Browser</h1>
+      <p class="page-subtitle" style="margin:0;">
+        <span class="total-badge">{{ total }}</span> documents in the index
+        &nbsp;·&nbsp; Browse, filter, and inspect what's been indexed.
+      </p>
+    </div>
+    <a href="/crawl" class="btn-primary" style="text-decoration:none;font-size:13px;">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+      Add Documents
+    </a>
+  </div>
+
+  <!-- Filters -->
+  <form method="get" action="/docs">
+    <div class="docs-filters">
+      <div class="filter-group">
+        <label>Filter by domain</label>
+        <input type="text" name="domain" value="{{ domain_filter }}" placeholder="e.g. wikipedia.org" style="width:200px;">
+      </div>
+      <div class="filter-group">
+        <label>Sort by</label>
+        <select name="sort" style="width:160px;">
+          <option value="date"   {% if sort_by == 'date'   %}selected{% endif %}>Date Added (newest)</option>
+          <option value="title"  {% if sort_by == 'title'  %}selected{% endif %}>Title A–Z</option>
+          <option value="length" {% if sort_by == 'length' %}selected{% endif %}>Length (longest)</option>
+        </select>
+      </div>
+      <input type="hidden" name="page" value="1">
+      <button type="submit" class="btn-primary" style="margin-top:20px;">Filter</button>
+      {% if domain_filter %}
+      <a href="/docs" class="btn-secondary" style="text-decoration:none;margin-top:20px;">Clear</a>
+      {% endif %}
+    </div>
+  </form>
+
+  <div class="card" style="padding:0;overflow:hidden;">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Document</th>
+          <th>Domain</th>
+          <th>Words</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if docs %}
+          {% set offset = (page - 1) * 20 %}
+          {% for d in docs %}
+          <tr class="doc-row">
+            <td style="color:var(--mid);width:36px;">{{ offset + loop.index }}</td>
+            <td>
+              <a href="{{ d.url }}" target="_blank" class="doc-title">{{ d.title or d.url[:60] }}</a>
+              <div class="doc-url">{{ d.url[:80] }}{{ '…' if d.url|length > 80 }}</div>
+            </td>
+            <td>
+              <span class="doc-domain">{{ d.url.split('/')[2] if '/' in d.url else d.url }}</span>
+            </td>
+            <td>
+              {% set wc = d.word_count or (d.char_count // 5) or 0 %}
+              <div style="white-space:nowrap;">
+                <div class="word-bar">
+                  <div class="word-fill" style="width:{{ [100, wc // 100]|min }}%"></div>
+                </div>
+                <span style="font-size:12px;font-family:monospace;">{{ wc }}</span>
+              </div>
+            </td>
+            <td>
+              <a href="/search?q={{ d.title | urlencode }}" style="font-size:12px;color:var(--link);">Search</a>
+              &nbsp;·&nbsp;
+              <a href="{{ d.url }}" target="_blank" style="font-size:12px;color:var(--mid);">Visit ↗</a>
+            </td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr><td colspan="5" style="text-align:center;padding:32px;color:var(--mid);">
+            No documents found{% if domain_filter %} for domain "{{ domain_filter }}"{% endif %}.
+          </td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Pagination -->
+  {% if total_pages > 1 %}
+  <div class="pagination-row">
+    <a href="/docs?page={{ page-1 }}&domain={{ domain_filter }}&sort={{ sort_by }}"
+       class="pag-btn {{ 'disabled' if page <= 1 }}">← Prev</a>
+    {% for p in range([1, page-2]|max, [total_pages+1, page+3]|min) %}
+    <a href="/docs?page={{ p }}&domain={{ domain_filter }}&sort={{ sort_by }}"
+       class="pag-btn {{ 'active' if p == page }}">{{ p }}</a>
+    {% endfor %}
+    <a href="/docs?page={{ page+1 }}&domain={{ domain_filter }}&sort={{ sort_by }}"
+       class="pag-btn {{ 'disabled' if page >= total_pages }}">Next →</a>
+  </div>
+  {% endif %}
+
+</div>
+
+<footer class="site-footer">
+  <div>{{ total }} documents · TF&#8209;IDF · BM25 · Inverted Index</div>
+  <div><a href="/">Home</a><a href="/crawl">Crawl</a><a href="/admin">Analytics</a></div>
+</footer>
+
+</body>
+</html>

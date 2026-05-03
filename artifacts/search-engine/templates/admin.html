@@ -5,6 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Analytics — IRSearch</title>
   <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .pr-chart-wrap { position:relative; margin-top:14px; }
+    .pr-svg { width:100%; height:180px; background:#fafafa; border:1px solid var(--border); border-radius:6px; display:block; }
+    .pr-axis { font-size:10px; fill:var(--mid); }
+    .pr-line { fill:none; stroke-width:2; }
+    .pr-dot  { r:3; }
+    .pr-legend { display:flex; gap:14px; font-size:11px; color:var(--mid); margin-top:6px; flex-wrap:wrap; }
+    .pr-legend span { display:flex; align-items:center; gap:4px; }
+    .pr-legend b { display:inline-block; width:16px; height:3px; border-radius:2px; }
+    .ndcg-chip { display:inline-block; background:#e8f0fe; color:#1a73e8; padding:1px 8px; border-radius:10px; font-size:11px; font-weight:600; margin-left:4px; }
+  </style>
 </head>
 <body>
 
@@ -12,9 +23,13 @@
   <a href="/" class="nav-logo logo">
     <span class="l1">I</span><span class="l2">R</span><span class="l3">S</span><span class="l4">e</span><span class="l5">a</span><span class="l6">r</span><span class="l7">c</span><span class="l8">h</span>
   </a>
-  <a href="/"      class="nav-tab">Home</a>
-  <a href="/crawl" class="nav-tab">Crawl</a>
-  <a href="/admin" class="nav-tab active">Analytics</a>
+  <a href="/"          class="nav-tab">Home</a>
+  <a href="/crawl"     class="nav-tab">Crawl</a>
+  <a href="/docs"      class="nav-tab">Documents</a>
+  <a href="/history"   class="nav-tab">History</a>
+  <a href="/admin"     class="nav-tab active">Analytics</a>
+  <a href="/compare"   class="nav-tab">Compare</a>
+  <a href="/visualize" class="nav-tab">How It Works</a>
 </nav>
 
 <div class="page-content">
@@ -93,6 +108,10 @@
                     class="btn-secondary" style="height:28px;font-size:12px;padding:0 12px;">
               P/R/F1
             </button>
+            <button onclick="showPRCurve('{{ q.query | replace("'", "\\'") }}')"
+                    class="btn-secondary" style="height:28px;font-size:12px;padding:0 10px;margin-left:4px;">
+              P/R Curve
+            </button>
           </td>
         </tr>
         {% endfor %}
@@ -140,6 +159,7 @@
         <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
       </svg>
       Recent Queries
+      <a href="/history" style="font-size:12px;font-weight:400;color:var(--link);margin-left:auto;">View full history →</a>
     </div>
     {% if recent %}
     <table>
@@ -165,14 +185,38 @@
     <div id="eval-body"></div>
   </div>
 
+  <!-- P/R Curve panel -->
+  <div id="pr-panel" style="display:none;" class="card">
+    <div class="card-title" id="pr-title">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+      </svg>
+      Precision-Recall Curve
+    </div>
+    <div id="pr-body">
+      <div class="pr-chart-wrap">
+        <svg id="pr-svg" class="pr-svg" viewBox="0 0 400 180" preserveAspectRatio="xMidYMid meet">
+          <!-- axes drawn by JS -->
+        </svg>
+      </div>
+      <div class="pr-legend" id="pr-legend"></div>
+      <div id="pr-table-wrap" style="margin-top:12px;max-height:200px;overflow-y:auto;"></div>
+    </div>
+  </div>
+
 </div>
 
 <footer class="site-footer">
-  <div>TF&#8209;IDF · Cosine Similarity · Inverted Index · PageRank</div>
-  <div><a href="/">Home</a><a href="/crawl">Crawl</a></div>
+  <div>TF&#8209;IDF · Cosine Similarity · Inverted Index · BM25</div>
+  <div>
+    <a href="/">Home</a><a href="/crawl">Crawl</a>
+    <a href="/docs">Documents</a><a href="/history">History</a>
+    <a href="/compare">Compare</a>
+  </div>
 </footer>
 
 <script>
+  // ── Eval (P/R/F1 + NDCG) ──────────────────────────────────────────────
   function evalQuery(query) {
     fetch('/api/eval?q=' + encodeURIComponent(query))
       .then(r => r.json())
@@ -192,12 +236,17 @@
               Return here and run evaluation again.
             </p>`;
         } else {
+          const ndcgRow = data.ndcg_at_5 !== undefined ? `
+            <div class="stat-card"><div class="stat-num" style="color:var(--blue);">${data.ndcg_at_5}</div><div class="stat-lbl">NDCG@5</div></div>
+            <div class="stat-card"><div class="stat-num" style="color:var(--blue);">${data.ndcg_at_10}</div><div class="stat-lbl">NDCG@10</div></div>
+          ` : '';
           body.innerHTML = `
             <div class="stats-grid" style="grid-template-columns:repeat(4,1fr);margin-top:12px;">
               <div class="stat-card"><div class="stat-num">${data.precision}</div><div class="stat-lbl">Precision</div></div>
               <div class="stat-card"><div class="stat-num">${data.recall}</div><div class="stat-lbl">Recall</div></div>
               <div class="stat-card"><div class="stat-num">${data.f1}</div><div class="stat-lbl">F1 Score</div></div>
               <div class="stat-card"><div class="stat-num">${data.precision_at_5}</div><div class="stat-lbl">P@5</div></div>
+              ${ndcgRow}
             </div>
             <p style="font-size:13px;color:var(--mid);margin-top:12px;">
               ${data.relevant_retrieved} relevant documents found out of ${data.relevant_total} total relevant.
@@ -205,6 +254,106 @@
         }
         panel.scrollIntoView({behavior: 'smooth', block: 'start'});
       });
+  }
+
+  // ── P/R Curve Chart ───────────────────────────────────────────────────
+  function showPRCurve(query) {
+    const panel = document.getElementById('pr-panel');
+    const title = document.getElementById('pr-title');
+    title.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg> P/R Curve — "<em>${query}</em>"`;
+    panel.style.display = 'block';
+    panel.scrollIntoView({behavior:'smooth', block:'start'});
+
+    document.getElementById('pr-body').innerHTML = '<div style="padding:16px;color:var(--mid);font-size:13px;">Loading…</div>';
+
+    fetch('/api/eval/pr-curve?q=' + encodeURIComponent(query))
+      .then(r => r.json())
+      .then(data => {
+        if (data.error) {
+          document.getElementById('pr-body').innerHTML =
+            `<p style="color:var(--mid);font-size:13px;padding:8px 0;">${data.error}${data.hint ? ' ' + data.hint : ''}</p>`;
+          return;
+        }
+        renderPRChart(data.curve, query, data.relevant_total);
+      })
+      .catch(() => {
+        document.getElementById('pr-body').innerHTML =
+          '<p style="color:var(--red);font-size:13px;">Failed to load curve data.</p>';
+      });
+  }
+
+  function renderPRChart(points, query, relTotal) {
+    if (!points || !points.length) {
+      document.getElementById('pr-body').innerHTML =
+        '<p style="color:var(--mid);font-size:13px;padding:8px 0;">No curve data — mark at least one relevant document for this query first.</p>';
+      return;
+    }
+
+    const W = 400, H = 180, PAD = 36;
+    const gW = W - PAD * 2, gH = H - PAD * 2;
+
+    const toX = r => PAD + r * gW;
+    const toY = p => PAD + (1 - p) * gH;
+
+    // Build SVG path
+    let dPath = '';
+    points.forEach((pt, i) => {
+      const x = toX(pt.recall), y = toY(pt.precision);
+      dPath += (i === 0 ? `M ${x} ${y}` : ` L ${x} ${y}`);
+    });
+
+    // Grid lines
+    let grid = '';
+    [0, 0.25, 0.5, 0.75, 1.0].forEach(v => {
+      grid += `<line x1="${PAD}" y1="${toY(v)}" x2="${W-PAD}" y2="${toY(v)}" stroke="#eee" stroke-width="1"/>`;
+      grid += `<line x1="${toX(v)}" y1="${PAD}" x2="${toX(v)}" y2="${H-PAD}" stroke="#eee" stroke-width="1"/>`;
+      grid += `<text x="${PAD-4}" y="${toY(v)+4}" text-anchor="end" class="pr-axis">${v.toFixed(2)}</text>`;
+      grid += `<text x="${toX(v)}" y="${H-PAD+14}" text-anchor="middle" class="pr-axis">${v.toFixed(2)}</text>`;
+    });
+
+    // Axis labels
+    const axisLabels = `
+      <text x="${W/2}" y="${H-2}" text-anchor="middle" class="pr-axis">Recall</text>
+      <text x="10" y="${H/2}" text-anchor="middle" class="pr-axis" transform="rotate(-90,10,${H/2})">Precision</text>
+    `;
+
+    // Random-baseline diagonal
+    const baseline = `<line x1="${PAD}" y1="${H-PAD}" x2="${W-PAD}" y2="${PAD}" stroke="#ddd" stroke-width="1" stroke-dasharray="4,3"/>`;
+
+    // Dots
+    const dots = points.map(pt =>
+      `<circle cx="${toX(pt.recall)}" cy="${toY(pt.precision)}" r="3" fill="#4285f4" opacity=".7">
+         <title>k=${pt.k} · P=${pt.precision} · R=${pt.recall}</title>
+       </circle>`
+    ).join('');
+
+    const svgContent = `${grid}${axisLabels}${baseline}<path d="${dPath}" class="pr-line" stroke="#4285f4"/>${dots}`;
+
+    const auc = points.reduce((acc, pt, i, arr) => {
+      if (i === 0) return 0;
+      const dR = pt.recall - arr[i-1].recall;
+      const avgP = (pt.precision + arr[i-1].precision) / 2;
+      return acc + dR * avgP;
+    }, 0);
+
+    document.getElementById('pr-body').innerHTML = `
+      <div class="pr-chart-wrap">
+        <svg id="pr-svg" class="pr-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+          ${svgContent}
+        </svg>
+      </div>
+      <div class="pr-legend">
+        <span><b style="background:#4285f4;"></b> Precision-Recall curve</span>
+        <span><b style="background:#ddd;"></b> Random baseline</span>
+        <span style="color:var(--dark);">AUC ≈ <strong>${auc.toFixed(3)}</strong></span>
+        <span style="color:var(--dark);">${relTotal} relevant doc${relTotal!==1?'s':''} labeled</span>
+      </div>
+      <div id="pr-table-wrap" style="margin-top:12px;max-height:160px;overflow-y:auto;">
+        <table class="map-table">
+          <thead><tr><th>k</th><th>Precision</th><th>Recall</th></tr></thead>
+          <tbody>${points.map(pt => `<tr><td>${pt.k}</td><td>${pt.precision}</td><td>${pt.recall}</td></tr>`).join('')}</tbody>
+        </table>
+      </div>`;
   }
 </script>
 </body>

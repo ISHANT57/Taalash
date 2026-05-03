@@ -52,6 +52,41 @@ def get_zero_result_queries(limit: int = 10) -> list:
     return [dict(row) for row in rows]
 
 
+def get_query_history(limit: int = 50, offset: int = 0, search: str = '') -> tuple:
+    """
+    Paginated full query history with click-through rate.
+    Returns (rows_list, total_count).
+    """
+    conn = get_connection()
+    c    = conn.cursor()
+
+    like = f'%{search.lower()}%' if search else None
+    base_where = 'WHERE ql.query LIKE %s' if like else ''
+    count_where = 'WHERE query LIKE %s'   if like else ''
+
+    count_params = [like] if like else []
+    c.execute(f'SELECT COUNT(*) AS n FROM query_log {count_where}', count_params)
+    total = c.fetchone()['n']
+
+    query_params = ([like] if like else []) + [limit, offset]
+    c.execute(f'''
+        SELECT ql.id,
+               ql.query,
+               ql.timestamp,
+               ql.result_count,
+               COUNT(cl.id) AS clicks
+        FROM   query_log ql
+        LEFT JOIN click_log cl ON cl.query_id = ql.id
+        {base_where}
+        GROUP BY ql.id, ql.query, ql.timestamp, ql.result_count
+        ORDER BY ql.timestamp DESC
+        LIMIT %s OFFSET %s
+    ''', query_params)
+    rows = c.fetchall()
+    conn.close()
+    return [dict(r) for r in rows], total
+
+
 def get_stats() -> dict:
     conn = get_connection()
     c = conn.cursor()

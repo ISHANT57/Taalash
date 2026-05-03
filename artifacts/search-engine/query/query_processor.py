@@ -7,6 +7,9 @@ Phrase queries: surround terms with double-quotes → "exact phrase"
   e.g.  machine learning "inverted index"
         → free terms: [machine, learning]
         → phrase    : [[invert, index]]
+
+Phrase auto-detection: well-known multi-word IR/ML/CS terms are automatically
+  wrapped in quotes when the user types them without explicit quoting.
 """
 
 import re
@@ -15,6 +18,75 @@ from database.db import get_connection
 from indexing.tokenizer import tokenize
 from indexing.preprocessing import preprocess, spell_correct
 from query.synonyms import expand_terms
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Known multi-word phrases that benefit from exact-phrase matching
+# ──────────────────────────────────────────────────────────────────────────
+KNOWN_PHRASES = [
+    # Information Retrieval
+    "information retrieval", "inverted index", "vector space model",
+    "term frequency", "inverse document frequency", "tf idf",
+    "query expansion", "relevance feedback", "passage retrieval",
+    "mean average precision", "precision recall", "binary independence model",
+    "okapi bm25", "language model", "probabilistic retrieval",
+    "snippet extraction", "posting list",
+    # Web / Crawling
+    "web crawler", "web crawling", "search engine", "world wide web",
+    "breadth first search", "depth first search", "page rank",
+    "google search", "web indexing",
+    # Machine Learning
+    "machine learning", "deep learning", "natural language processing",
+    "neural network", "convolutional neural network", "recurrent neural network",
+    "random forest", "support vector machine", "logistic regression",
+    "gradient descent", "back propagation", "transfer learning",
+    "reinforcement learning", "supervised learning", "unsupervised learning",
+    "large language model", "word embedding", "word2vec", "transformer model",
+    "attention mechanism", "k means clustering", "principal component analysis",
+    # Computer Science
+    "data structure", "hash table", "linked list", "binary tree", "binary search",
+    "dynamic programming", "time complexity", "space complexity",
+    "operating system", "database management", "relational database",
+    "open source", "version control", "distributed system",
+    # General CS/Science
+    "artificial intelligence", "computer science", "data science",
+    "big data", "cloud computing", "software engineering",
+]
+
+# Pre-sort by length descending so longer phrases match before shorter ones
+# (prevents "machine" matching before "machine learning")
+KNOWN_PHRASES.sort(key=len, reverse=True)
+
+
+def auto_detect_phrases(raw_query: str) -> str:
+    """
+    Automatically wrap known multi-word entities in double quotes when
+    the user types them as plain text.
+
+    Rules:
+    - Only applies if the phrase is NOT already inside quotes
+    - Case-insensitive matching
+    - Longer phrases are matched before shorter ones (greedy-longest)
+    - Only wraps if the phrase appears as whole words
+
+    IR concept: exact phrase matching via positional index significantly
+    improves precision for multi-word domain terms.
+    """
+    # Don't auto-detect if the user already used quotes (respect their intent)
+    if '"' in raw_query:
+        return raw_query
+
+    result = raw_query
+    for phrase in KNOWN_PHRASES:
+        # Match phrase as whole words (word boundaries)
+        pattern = r'(?<!\w)' + re.escape(phrase) + r'(?!\w)'
+        if re.search(pattern, result, re.IGNORECASE):
+            # Replace with quoted version, preserving original case
+            result = re.sub(pattern,
+                            lambda m: f'"{m.group(0)}"',
+                            result,
+                            flags=re.IGNORECASE)
+    return result
 
 
 def parse_phrases(raw_query: str) -> tuple[list, str]:
@@ -37,12 +109,14 @@ def process_query(
     index: dict = None,
     correct_spelling: bool = True,
     use_synonyms: bool = True,
+    auto_phrase: bool = True,
 ) -> dict:
     """
     Full query transformation pipeline.
 
     Steps
     -----
+    0. Phrase auto-detection — wrap known multi-word terms in quotes
     1. Phrase extraction  — pull out "quoted phrases" before any other processing
     2. Spell correction   — edit-distance 1, vocabulary-bounded (free terms only)
     3. Tokenisation       — split on whitespace / punctuation
@@ -54,8 +128,10 @@ def process_query(
     -------
     dict:
       original      : raw input
+      auto_phrased  : query after phrase auto-detection
       corrected     : after spell correction
       was_corrected : bool
+      was_auto_phrased : bool
       terms         : final processed + expanded free terms
       base_terms    : free terms before expansion
       expanded      : synonym additions
@@ -63,8 +139,12 @@ def process_query(
       raw_phrases   : list of original phrase strings (for display)
       is_phrase_mode: bool — True when at least one quoted phrase is present
     """
+    # Step 0: phrase auto-detection
+    auto_phrased = auto_detect_phrases(raw_query) if auto_phrase else raw_query
+    was_auto_phrased = auto_phrased != raw_query
+
     # Step 1: phrase extraction
-    raw_phrases, free_text = parse_phrases(raw_query)
+    raw_phrases, free_text = parse_phrases(auto_phrased)
 
     # Step 2: spell correction on free text only
     corrected_free = free_text
@@ -100,15 +180,17 @@ def process_query(
     corrected_full = (corrected_free + ' ' + ' '.join(f'"{p}"' for p in raw_phrases)).strip()
 
     return {
-        'original':       raw_query,
-        'corrected':      corrected_full,
-        'was_corrected':  was_corrected,
-        'terms':          expanded_terms,
-        'base_terms':     base_terms,
-        'expanded':       expansions,
-        'phrases':        stemmed_phrases,        # [[t1,t2], …] for positional check
-        'raw_phrases':    raw_phrases,            # ["original phrase", …]
-        'is_phrase_mode': bool(stemmed_phrases),
+        'original':          raw_query,
+        'auto_phrased':      auto_phrased,
+        'was_auto_phrased':  was_auto_phrased,
+        'corrected':         corrected_full,
+        'was_corrected':     was_corrected,
+        'terms':             expanded_terms,
+        'base_terms':        base_terms,
+        'expanded':          expansions,
+        'phrases':           stemmed_phrases,        # [[t1,t2], …] for positional check
+        'raw_phrases':       raw_phrases,            # ["original phrase", …]
+        'is_phrase_mode':    bool(stemmed_phrases),
     }
 
 
@@ -174,7 +256,10 @@ def log_click(query_id: int, doc_id: int):
 
 
 def get_suggestions(partial: str, limit: int = 7) -> list:
-    """Log-based query autocomplete: prefix-match on past queries."""
+    """
+    Log-based query autocomplete: prefix-match on past queries.
+    Returns list of dicts: [{query, count}].
+    """
     if not partial or len(partial) < 2:
         return []
     conn = get_connection()
@@ -190,4 +275,4 @@ def get_suggestions(partial: str, limit: int = 7) -> list:
     )
     rows = c.fetchall()
     conn.close()
-    return [row['query'] for row in rows]
+    return [{'query': row['query'], 'count': row['freq']} for row in rows]

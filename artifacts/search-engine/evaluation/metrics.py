@@ -1,9 +1,11 @@
 """
 Evaluation Metrics (PostgreSQL version)
-IR concept: Precision, Recall, F1, P@k against ground-truth relevance judgments.
+IR concept: Precision, Recall, F1, P@k, NDCG against ground-truth relevance judgments.
 
 Zero hallucination guarantee: every result is grounded in indexed documents.
 """
+
+import math
 
 from database.db import get_connection
 
@@ -49,6 +51,46 @@ def average_precision(retrieved: list, relevant: set) -> float:
     return ap / len(relevant)
 
 
+def ndcg_at_k(retrieved: list, relevant: set, k: int) -> float:
+    """
+    Normalized Discounted Cumulative Gain at k.
+    IR concept: rewards relevant results ranked higher (log-discounted position).
+
+    DCG@k  = Σ_{i=1}^{k}  rel_i / log2(i+1)       (binary relevance: rel=1 or 0)
+    IDCG@k = DCG of ideal ranking (all relevant docs first)
+    NDCG@k = DCG@k / IDCG@k
+    """
+    if not relevant:
+        return 0.0
+    dcg = sum(
+        1.0 / math.log2(i + 2)           # i is 0-indexed → position is i+1 → log2(i+2)
+        for i, doc_id in enumerate(retrieved[:k])
+        if doc_id in relevant
+    )
+    ideal_len = min(k, len(relevant))
+    idcg = sum(1.0 / math.log2(i + 2) for i in range(ideal_len))
+    return dcg / idcg if idcg > 0 else 0.0
+
+
+def precision_recall_curve(retrieved: list, relevant: set) -> list:
+    """
+    Compute (recall, precision) pairs at every rank position.
+    Returns a list of {k, precision, recall} dicts for plotting.
+    IR concept: the P/R curve shows the precision-recall trade-off across ranks.
+    """
+    if not relevant:
+        return []
+    points = []
+    hits = 0
+    for k, doc_id in enumerate(retrieved, 1):
+        if doc_id in relevant:
+            hits += 1
+        p = hits / k
+        r = hits / len(relevant)
+        points.append({'k': k, 'precision': round(p, 4), 'recall': round(r, 4)})
+    return points
+
+
 def get_relevant_docs(query: str) -> set:
     """Load ground-truth relevant doc IDs from the DB."""
     conn = get_connection()
@@ -76,7 +118,7 @@ def add_relevant_doc(query: str, doc_id: int):
 
 
 def evaluate_query(query: str, retrieved_ids: list) -> dict:
-    """Compute full evaluation metrics for a query."""
+    """Compute full evaluation metrics for a query — including NDCG@5 and NDCG@10."""
     relevant = get_relevant_docs(query)
     if not relevant:
         return {'note': 'No ground-truth relevance judgments for this query.'}
@@ -86,15 +128,19 @@ def evaluate_query(query: str, retrieved_ids: list) -> dict:
     f1    = f1_score(prec, rec)
     p_at5 = precision_at_k(retrieved_ids, relevant, 5)
     ap    = average_precision(retrieved_ids, relevant)
+    ndcg5  = ndcg_at_k(retrieved_ids, relevant, 5)
+    ndcg10 = ndcg_at_k(retrieved_ids, relevant, 10)
 
     return {
-        'precision':        round(prec, 4),
-        'recall':           round(rec, 4),
-        'f1':               round(f1, 4),
-        'precision_at_5':   round(p_at5, 4),
-        'average_precision': round(ap, 4),
-        'relevant_total':   len(relevant),
-        'retrieved_total':  len(retrieved_ids),
+        'precision':         round(prec,   4),
+        'recall':            round(rec,    4),
+        'f1':                round(f1,     4),
+        'precision_at_5':    round(p_at5,  4),
+        'average_precision': round(ap,     4),
+        'ndcg_at_5':         round(ndcg5,  4),
+        'ndcg_at_10':        round(ndcg10, 4),
+        'relevant_total':    len(relevant),
+        'retrieved_total':   len(retrieved_ids),
         'relevant_retrieved': sum(1 for r in retrieved_ids if r in relevant),
     }
 
@@ -104,14 +150,16 @@ def run_batch_evaluation(rank_fn, index, idf, doc_lengths=None, avg_doc_len=None
                          total_docs=None) -> dict:
     """
     Run evaluation over all labeled test queries.
-    Returns mean Average Precision (MAP) and per-query breakdown.
+    Returns MAP, mNDCG@5, mNDCG@10, and per-query breakdown.
     IR concept: MAP is the standard summary metric for ranked IR systems.
     """
     from evaluation.dataset import get_all_test_queries
     from query.query_processor import process_query
 
-    results = {}
+    results   = {}
     ap_scores = []
+    ndcg5_scores  = []
+    ndcg10_scores = []
 
     for query in get_all_test_queries():
         processed = process_query(query)
@@ -127,13 +175,25 @@ def run_batch_evaluation(rank_fn, index, idf, doc_lengths=None, avg_doc_len=None
             total_docs=total_docs,
             base_query_terms=processed.get('base_terms'),
         )
-        doc_ids = [doc_id for doc_id, _ in ranked]
-        metrics = evaluate_query(query, doc_ids)
+        doc_ids  = [doc_id for doc_id, _ in ranked]
+        metrics  = evaluate_query(query, doc_ids)
 
         if 'average_precision' in metrics:
             ap_scores.append(metrics['average_precision'])
+        if 'ndcg_at_5' in metrics:
+            ndcg5_scores.append(metrics['ndcg_at_5'])
+        if 'ndcg_at_10' in metrics:
+            ndcg10_scores.append(metrics['ndcg_at_10'])
 
         results[query] = metrics
 
-    map_score = round(sum(ap_scores) / len(ap_scores), 4) if ap_scores else 0.0
-    return {'map': map_score, 'queries': results}
+    map_score    = round(sum(ap_scores)    / len(ap_scores),    4) if ap_scores    else 0.0
+    mndcg5_score = round(sum(ndcg5_scores) / len(ndcg5_scores), 4) if ndcg5_scores else 0.0
+    mndcg10_score= round(sum(ndcg10_scores)/ len(ndcg10_scores),4) if ndcg10_scores else 0.0
+
+    return {
+        'map':      map_score,
+        'mndcg_5':  mndcg5_score,
+        'mndcg_10': mndcg10_score,
+        'queries':  results,
+    }

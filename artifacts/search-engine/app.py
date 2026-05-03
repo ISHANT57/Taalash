@@ -40,8 +40,10 @@ from query.query_processor import (
     log_click, log_query, process_query,
 )
 from query.ranker import get_snippet, rank, explain_rank
-from evaluation.logger  import get_recent_queries, get_stats, get_top_queries, get_zero_result_queries
-from evaluation.metrics import add_relevant_doc, evaluate_query, run_batch_evaluation
+from evaluation.logger  import (get_recent_queries, get_query_history, get_stats,
+                                get_top_queries, get_zero_result_queries)
+from evaluation.metrics import (add_relevant_doc, evaluate_query, run_batch_evaluation,
+                                precision_recall_curve)
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'ir-search-engine-dev')
@@ -155,6 +157,39 @@ def _seed_sample_docs():
 # ─────────────────────────────────────────────────────────────
 # Background crawl
 # ─────────────────────────────────────────────────────────────
+RANK_PRESETS = {
+    'balanced': {
+        'name': 'Balanced (Default)',
+        'weights': (0.50, 0.15, 0.25, 0.10),
+        'desc': 'BM25 0.50 · Cosine 0.15 · Title 0.25 · Phrase 0.10',
+        'color': '#4285f4',
+    },
+    'bm25': {
+        'name': 'BM25-Heavy',
+        'weights': (0.75, 0.05, 0.15, 0.05),
+        'desc': 'BM25 0.75 · Cosine 0.05 · Title 0.15 · Phrase 0.05',
+        'color': '#34a853',
+    },
+    'title': {
+        'name': 'Title-Heavy',
+        'weights': (0.25, 0.10, 0.55, 0.10),
+        'desc': 'BM25 0.25 · Cosine 0.10 · Title 0.55 · Phrase 0.10',
+        'color': '#fbbc05',
+    },
+    'cosine': {
+        'name': 'Vector Space',
+        'weights': (0.25, 0.55, 0.15, 0.05),
+        'desc': 'BM25 0.25 · Cosine 0.55 · Title 0.15 · Phrase 0.05',
+        'color': '#ea4335',
+    },
+    'phrase': {
+        'name': 'Phrase-Focused',
+        'weights': (0.40, 0.10, 0.20, 0.30),
+        'desc': 'BM25 0.40 · Cosine 0.10 · Title 0.20 · Phrase 0.30',
+        'color': '#9c27b0',
+    },
+}
+
 FAMOUS_SEEDS = [
     'https://en.wikipedia.org/wiki/Information_retrieval',
     'https://en.wikipedia.org/wiki/Search_engine',
@@ -346,6 +381,8 @@ def search():
         query=raw_query,
         corrected=processed.get('corrected'),
         was_corrected=processed.get('was_corrected', False),
+        was_auto_phrased=processed.get('was_auto_phrased', False),
+        auto_phrased=processed.get('auto_phrased', raw_query),
         results=results,
         query_id=query_id,
         eval_metrics=eval_metrics,
@@ -445,6 +482,185 @@ def admin():
 # ─────────────────────────────────────────────────────────────
 # API Endpoints
 # ─────────────────────────────────────────────────────────────
+@app.route('/docs')
+def docs():
+    import math as _math
+    page          = max(1, int(request.args.get('page', 1)))
+    per_page      = 20
+    domain_filter = request.args.get('domain', '').strip()
+    sort_by       = request.args.get('sort', 'date')
+
+    conn = get_connection()
+    c    = conn.cursor()
+
+    where  = 'WHERE url LIKE %s' if domain_filter else ''
+    params = [f'%{domain_filter}%'] if domain_filter else []
+
+    c.execute(f'SELECT COUNT(*) AS n FROM documents {where}', params)
+    total = c.fetchone()['n']
+
+    order = {
+        'title':  'title ASC',
+        'length': 'length(content) DESC',
+        'date':   'doc_id DESC',
+    }.get(sort_by, 'doc_id DESC')
+
+    offset = (page - 1) * per_page
+    c.execute(f'''
+        SELECT doc_id, url, title,
+               length(content)                                    AS char_count,
+               COALESCE(array_length(string_to_array(TRIM(content), ' '), 1), 0) AS word_count
+        FROM   documents {where}
+        ORDER  BY {order}
+        LIMIT  %s OFFSET %s
+    ''', params + [per_page, offset])
+    docs_list   = [dict(r) for r in c.fetchall()]
+    conn.close()
+
+    total_pages = max(1, _math.ceil(total / per_page))
+    return render_template('docs.html',
+                           docs=docs_list,
+                           total=total,
+                           page=page,
+                           total_pages=total_pages,
+                           domain_filter=domain_filter,
+                           sort_by=sort_by)
+
+
+@app.route('/history')
+def history():
+    import math as _math
+    page     = max(1, int(request.args.get('page', 1)))
+    per_page = 50
+    search   = request.args.get('q', '').strip()
+    offset   = (page - 1) * per_page
+    rows, total = get_query_history(limit=per_page, offset=offset, search=search)
+    total_pages = max(1, _math.ceil(total / per_page))
+    return render_template('history.html',
+                           rows=rows,
+                           total=total,
+                           page=page,
+                           total_pages=total_pages,
+                           search=search)
+
+
+@app.route('/compare')
+def compare():
+    q        = request.args.get('q', '').strip()
+    preset_a = request.args.get('a', 'balanced')
+    preset_b = request.args.get('b', 'bm25')
+    if preset_a not in RANK_PRESETS:
+        preset_a = 'balanced'
+    if preset_b not in RANK_PRESETS:
+        preset_b = 'bm25'
+
+    if not q:
+        return render_template('compare.html', presets=RANK_PRESETS,
+                               query='', results_a=[], results_b=[],
+                               preset_a=preset_a, preset_b=preset_b)
+
+    processed    = process_query(q, vocabulary=_vocabulary, index=_index)
+    click_scores = get_click_scores(q)
+    _NOISE       = ('/w/index.php', 'action=edit', 'action=raw',
+                    'action=history', 'Template:', 'Special:')
+
+    def _run_preset(key):
+        preset  = RANK_PRESETS[key]
+        ranked  = rank(
+            processed['terms'], _index, _idf, top_k=10,
+            doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
+            raw_query=q, doc_content_map=_doc_content_map,
+            title_terms_map=_title_terms_map, click_scores=click_scores,
+            phrase_terms=processed.get('phrases'), total_docs=_doc_count,
+            base_query_terms=processed.get('base_terms'),
+            weights=preset['weights'],
+        )
+        out  = []
+        seen = set()
+        if ranked:
+            conn = get_connection()
+            c    = conn.cursor()
+            for doc_id, score in ranked:
+                if score <= 0:
+                    continue
+                c.execute('SELECT doc_id, url, title FROM documents WHERE doc_id = %s', (doc_id,))
+                row = c.fetchone()
+                if not row:
+                    continue
+                url = row['url']
+                if any(p in url for p in _NOISE) or url in seen:
+                    continue
+                seen.add(url)
+                out.append({'doc_id': doc_id, 'url': url,
+                            'title': row['title'], 'score': round(score, 4)})
+            conn.close()
+        return out
+
+    return render_template('compare.html',
+                           presets=RANK_PRESETS,
+                           query=q,
+                           results_a=_run_preset(preset_a),
+                           results_b=_run_preset(preset_b),
+                           preset_a=preset_a,
+                           preset_b=preset_b)
+
+
+@app.route('/search/export')
+def search_export():
+    import csv, io as _io
+    raw_query = request.args.get('q', '').strip()
+    if not raw_query:
+        return redirect(url_for('index'))
+
+    processed    = process_query(raw_query, vocabulary=_vocabulary, index=_index)
+    click_scores = get_click_scores(raw_query)
+    ranked = rank(
+        processed['terms'], _index, _idf, top_k=20,
+        doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
+        raw_query=raw_query, doc_content_map=_doc_content_map,
+        title_terms_map=_title_terms_map, click_scores=click_scores,
+        phrase_terms=processed.get('phrases'), total_docs=_doc_count,
+        base_query_terms=processed.get('base_terms'),
+    )
+
+    _NOISE = ('/w/index.php', 'action=edit', 'action=raw',
+              'action=history', 'Template:', 'Special:')
+    rows, seen = [], set()
+    if ranked:
+        conn = get_connection()
+        c    = conn.cursor()
+        for doc_id, score in ranked:
+            if score <= 0:
+                continue
+            c.execute('SELECT doc_id, url, title, content FROM documents WHERE doc_id=%s', (doc_id,))
+            row = c.fetchone()
+            if not row or any(p in row['url'] for p in _NOISE) or row['url'] in seen:
+                continue
+            seen.add(row['url'])
+            rows.append({
+                'rank':    len(rows) + 1,
+                'title':   row['title'],
+                'url':     row['url'],
+                'score':   round(score, 4),
+                'snippet': get_snippet(row['content'], processed['base_terms']),
+            })
+        conn.close()
+
+    output = _io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(['Rank', 'Title', 'URL', 'Score', 'Snippet'])
+    for r in rows:
+        writer.writerow([r['rank'], r['title'], r['url'], r['score'], r['snippet']])
+
+    safe_name = re.sub(r'[^\w\- ]', '', raw_query)[:40].strip().replace(' ', '_')
+    filename  = f'{safe_name}_results.csv'
+    return app.response_class(
+        output.getvalue(),
+        mimetype='text/csv',
+        headers={'Content-Disposition': f'attachment; filename="{filename}"'},
+    )
+
+
 @app.route('/api/suggest')
 def api_suggest():
     return jsonify(get_suggestions(request.args.get('q', '').strip()))
@@ -485,6 +701,94 @@ def api_eval_batch():
         title_terms_map=_title_terms_map,
         total_docs=_doc_count,
     ))
+
+
+@app.route('/api/similar')
+def api_similar():
+    import math as _math
+    doc_id = int(request.args.get('doc_id', 0))
+
+    # Build source doc's TF-IDF weight vector (top 80 terms by weight)
+    src_terms = {}
+    for term, posting in _index.items():
+        if doc_id in posting:
+            w = posting[doc_id]['tf'] * _idf.get(term, 0)
+            if w > 0:
+                src_terms[term] = w
+
+    if not src_terms:
+        return jsonify({'similar': [], 'source': None})
+
+    top_src = sorted(src_terms.items(), key=lambda x: x[1], reverse=True)[:80]
+    src_mag = _math.sqrt(sum(w * w for _, w in top_src)) or 1.0
+
+    # Accumulate unnormalised dot products for candidate docs
+    dot: dict = {}
+    for term, sw in top_src:
+        for other_id, data in _index[term].items():
+            if other_id == doc_id:
+                continue
+            ow = data['tf'] * _idf.get(term, 0)
+            dot[other_id] = dot.get(other_id, 0.0) + sw * ow
+
+    if not dot:
+        return jsonify({'similar': [], 'source': None})
+
+    # Normalise by source magnitude (rough cosine proxy)
+    sims      = {d: v / src_mag for d, v in dot.items()}
+    top_sims  = sorted(sims.items(), key=lambda x: x[1], reverse=True)[:5]
+
+    similar = []
+    conn    = get_connection()
+    c       = conn.cursor()
+    c.execute('SELECT title, url FROM documents WHERE doc_id = %s', (doc_id,))
+    src_row = c.fetchone()
+    for other_id, sim in top_sims:
+        c.execute('SELECT doc_id, url, title FROM documents WHERE doc_id = %s', (other_id,))
+        row = c.fetchone()
+        if row:
+            similar.append({
+                'doc_id':     other_id,
+                'title':      row['title'],
+                'url':        row['url'],
+                'similarity': round(min(sim, 1.0), 4),
+            })
+    conn.close()
+    return jsonify({
+        'similar': similar,
+        'source': {'doc_id': doc_id,
+                   'title': src_row['title'] if src_row else ''} if src_row else None,
+    })
+
+
+@app.route('/api/eval/pr-curve')
+def api_pr_curve():
+    from evaluation.metrics import precision_recall_curve as pr_curve, get_relevant_docs
+    query = request.args.get('q', '').strip()
+    if not query:
+        return jsonify({'error': 'No query provided'}), 400
+
+    processed = process_query(query, vocabulary=_vocabulary, index=_index)
+    ranked    = rank(
+        processed['terms'], _index, _idf, top_k=20,
+        doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
+        raw_query=query, doc_content_map=_doc_content_map,
+        title_terms_map=_title_terms_map,
+        phrase_terms=processed.get('phrases'),
+        total_docs=_doc_count,
+        base_query_terms=processed.get('base_terms'),
+    )
+    doc_ids  = [d for d, _ in ranked]
+    relevant = get_relevant_docs(query)
+
+    if not relevant:
+        return jsonify({
+            'error': 'No relevance judgments for this query.',
+            'hint':  'Search for it, mark results as relevant, then try again.',
+        })
+
+    curve = pr_curve(doc_ids, relevant)
+    return jsonify({'query': query, 'curve': curve, 'relevant_total': len(relevant)})
 
 
 @app.route('/api/relevant', methods=['POST'])
