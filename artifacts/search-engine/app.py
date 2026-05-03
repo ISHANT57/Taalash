@@ -254,7 +254,14 @@ def search():
     # ── Step 1: Query processing ──────────────────────────────────────────
     # Same pipeline as indexing (tokenise → stopwords → stem) + synonym
     # expansion + phrase extraction from "quoted" substrings.
-    processed   = process_query(raw_query, vocabulary=_vocabulary, use_synonyms=True)
+    no_correct  = request.args.get('nocorrect') == '1'
+    processed   = process_query(
+        raw_query,
+        vocabulary=_vocabulary,
+        index=_index,
+        correct_spelling=not no_correct,
+        use_synonyms=True,
+    )
     query_terms = processed['terms']
 
     # ── Step 2: Click scores (implicit relevance feedback) ────────────────
@@ -275,6 +282,7 @@ def search():
         click_scores=click_scores,
         phrase_terms=processed.get('phrases'),
         total_docs=_doc_count,
+        base_query_terms=processed.get('base_terms'),
     )
 
     # ── Step 4: Hydrate results from DB ───────────────────────────────────
@@ -312,7 +320,10 @@ def search():
                     continue
                 seen_urls.add(url)
                 seen_titles.add(norm_title)
-                # Determine which extra signals fired for this result
+                # Skip near-zero scores — zero means the coverage penalty fired
+                # and no meaningful term match exists in this document
+                if score <= 0.0:
+                    continue
                 in_title    = bool(_title_terms_map.get(doc_id, set()) & set(query_terms))
                 click_boost = doc_id in clicked_set
                 results.append({
@@ -417,6 +428,7 @@ def api_eval():
         title_terms_map=_title_terms_map,
         phrase_terms=processed.get('phrases'),
         total_docs=_doc_count,
+        base_query_terms=processed.get('base_terms'),
     )
     return jsonify(evaluate_query(query, [d for d, _ in ranked]))
 

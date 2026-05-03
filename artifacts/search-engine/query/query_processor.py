@@ -34,6 +34,7 @@ def parse_phrases(raw_query: str) -> tuple[list, str]:
 def process_query(
     raw_query: str,
     vocabulary: set = None,
+    index: dict = None,
     correct_spelling: bool = True,
     use_synonyms: bool = True,
 ) -> dict:
@@ -68,7 +69,7 @@ def process_query(
     # Step 2: spell correction on free text only
     corrected_free = free_text
     if correct_spelling and vocabulary and free_text:
-        corrected_free = spell_correct(free_text.lower(), vocabulary)
+        corrected_free = spell_correct(free_text.lower(), vocabulary, index=index)
 
     # Steps 3–4: tokenise + stem free terms
     tokens         = tokenize(corrected_free)

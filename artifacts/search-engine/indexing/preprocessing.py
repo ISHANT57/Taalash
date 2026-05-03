@@ -74,22 +74,59 @@ def preprocess(tokens: list) -> list:
     return stem_tokens(remove_stopwords(tokens))
 
 
-def spell_correct(query: str, vocabulary: set) -> str:
+def spell_correct(query: str, vocabulary: set, index: dict = None) -> str:
     """
-    Basic spell correction using edit distance 1.
-    IR concept: query correction to improve recall.
+    Spell correction using edit-distance 1 with index-frequency guidance.
+
+    IR concept: query correction to improve recall — but ONLY correct when
+    the original term is genuinely absent from the index.
+
+    Algorithm:
+    1. Stem the word; if the stemmed form appears in the index → keep as-is.
+    2. Generate all edit-distance-1 neighbours that are in the vocabulary.
+    3. Stem each neighbour and count their index postings.
+    4. Only substitute if the best candidate has ≥ MIN_POSTINGS documents
+       (avoids replacing proper nouns / out-of-corpus names with rare words).
+    5. Among valid candidates pick the one with the most index postings
+       (frequency-based, NOT shortest-word — shortest-word caused "sitare"→"stare").
     """
+    MIN_POSTINGS = 5   # minimum index hits required before we trust a correction
+
     words = query.split()
     corrected = []
     for word in words:
-        if word in vocabulary or len(word) <= 2:
+        # Keep short words and words already in vocabulary unchanged
+        if len(word) <= 2 or word in vocabulary:
             corrected.append(word)
             continue
-        candidates = _edits1(word) & vocabulary
-        if candidates:
-            corrected.append(min(candidates, key=len))
-        else:
+
+        # If the stemmed form is in the index → the word is valid, keep it
+        stemmed_orig = _stem(word)
+        if index is not None and stemmed_orig in index:
             corrected.append(word)
+            continue
+
+        # Generate edit-distance-1 candidates that exist in the surface vocabulary
+        candidates = _edits1(word) & vocabulary
+        if not candidates:
+            corrected.append(word)
+            continue
+
+        # Score each candidate by index posting count (stem → index lookup)
+        best_word   = None
+        best_count  = 0
+        for cand in candidates:
+            stemmed_cand = _stem(cand)
+            count = len(index.get(stemmed_cand, {})) if index else 1
+            if count > best_count:
+                best_count, best_word = count, cand
+
+        # Only apply correction if the best candidate is well-attested in the index
+        if best_word and best_count >= MIN_POSTINGS:
+            corrected.append(best_word)
+        else:
+            corrected.append(word)   # keep original — out-of-corpus proper noun
+
     return ' '.join(corrected)
 
 

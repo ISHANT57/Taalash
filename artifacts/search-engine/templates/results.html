@@ -186,14 +186,21 @@
         <h2>No results found for &ldquo;{{ query }}&rdquo;</h2>
         {% if is_phrase_mode %}
         <p>No documents contain the exact phrase{% for p in raw_phrases %} <strong>"{{ p }}"</strong>{% endfor %}.</p>
-        <p style="margin-top:8px;">Try without quotes to broaden the search.</p>
+        <p style="margin-top:8px;">Try removing quotes to broaden the search.</p>
         {% else %}
-        <p>Your search did not match any documents in the indexed corpus.</p>
+        <p>
+          <strong>"{{ query }}"</strong> did not match any documents in the current index.
+          This is likely a topic not yet crawled — the index currently covers Wikipedia
+          articles on information retrieval, machine learning, and related CS topics.
+        </p>
         {% endif %}
         <ul class="no-results-tips">
-          <li>Try different or fewer keywords</li>
+          <li>Check spelling or try different keywords</li>
+          {% if was_corrected %}
+          <li><a href="/search?q={{ query | urlencode }}&nocorrect=1">Search for the original: <em>{{ query }}</em></a></li>
+          {% endif %}
           {% if is_phrase_mode %}<li>Remove quotes for broader matching</li>{% endif %}
-          <li><a href="/crawl">Crawl more URLs</a> to expand the index</li>
+          <li><a href="/crawl">Crawl new URLs</a> to add this topic to the index</li>
         </ul>
       </div>
     {% endif %}

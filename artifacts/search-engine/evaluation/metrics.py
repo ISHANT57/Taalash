@@ -125,6 +125,7 @@ def run_batch_evaluation(rank_fn, index, idf, doc_lengths=None, avg_doc_len=None
             title_terms_map=title_terms_map or {},
             phrase_terms=processed.get('phrases'),
             total_docs=total_docs,
+            base_query_terms=processed.get('base_terms'),
         )
         doc_ids = [doc_id for doc_id, _ in ranked]
         metrics = evaluate_query(query, doc_ids)

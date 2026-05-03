@@ -49,6 +49,7 @@ def rank(
     click_scores: dict = None,
     phrase_terms: list = None,
     total_docs: int = None,        # N for Robertson BM25 IDF
+    base_query_terms: list = None, # original query terms WITHOUT synonym expansion
 ) -> list:
     """
     Rank documents by combined BM25 + Cosine + Title + Phrase score.
@@ -103,21 +104,43 @@ def rank(
 
     docs = list(candidate_docs)
 
-    # ── 3. Compute individual signals ─────────────────────────────────────
+    # ── 3. Coverage pre-filter (before scoring) ────────────────────────────
+    # Require that candidates match enough of the ORIGINAL (pre-expansion) query
+    # terms. Synonym expansions improve recall but must not inflate the coverage
+    # denominator — a doc matching "machin"+"learn" for the query "machine learning"
+    # is perfectly relevant even if it doesn't contain the synonym "optimization".
+    #
+    # Rules (tuned to query length, using base terms only):
+    #   1-2 unique base terms → require ALL base terms to match (coverage = 1.0)
+    #   3+ unique base terms  → require ≥ 50% of base terms to match
+    #
+    # IR concept: for short queries every word carries heavy weight, so partial
+    # matches are near-meaningless. Filtering before normalisation prevents
+    # normalising weak single-term matches up to look like strong results.
+    cov_terms   = base_query_terms if base_query_terms else query_terms
+    coverage    = _compute_coverage(cov_terms, docs, index)
+    unique_q    = set(cov_terms)
+    n_unique    = len(unique_q)
+    req_cov     = 1.0 if n_unique <= 2 else 0.5
+    docs        = [d for d in docs if coverage.get(d, 0.0) >= req_cov]
+
+    if not docs:
+        return []
+
+    # ── 4. Compute individual signals ─────────────────────────────────────
     bm25_raw    = _compute_bm25(query_terms, docs, index, N, dl_map, avg_dl)
     cosine_raw  = _compute_cosine(query_terms, docs, index, idf)
     title_raw   = _compute_title(query_terms, docs, tt_map)
     phrase_raw  = _compute_phrase(docs, phrase_matched)
-    coverage    = _compute_coverage(query_terms, docs, index)
 
-    # ── 4. Normalise each signal to [0, 1] ─────────────────────────────────
+    # ── 5. Normalise each signal to [0, 1] ─────────────────────────────────
     bm25_n   = _normalise(bm25_raw)
     cosine_n = _normalise(cosine_raw)
     title_n  = _normalise(title_raw)
     phrase_n = _normalise(phrase_raw)
 
-    # ── 5. Combine with explicit weights ──────────────────────────────────
-    #   Final = 0.6 * BM25 + 0.2 * Cosine + 0.1 * Title + 0.1 * Phrase
+    # ── 6. Combine with explicit weights ──────────────────────────────────
+    #   Final = 0.50 * BM25 + 0.15 * Cosine + 0.25 * Title + 0.10 * Phrase
     combined: dict = {}
     for doc_id in docs:
         score = (
@@ -128,19 +151,18 @@ def rank(
         )
         combined[doc_id] = score
 
-    # ── 6. Term-coverage penalty ────────────────────────────────────────────
-    # Docs matching < 50 % of query terms get a strong score reduction.
-    # This directly addresses irrelevant high-ranked results that match only
-    # one rare (high-IDF) term out of many query terms.
-    for doc_id in docs:
-        cov = coverage.get(doc_id, 0.0)
-        if cov < COVERAGE_THRESHOLD:
-            combined[doc_id] *= COVERAGE_PENALTY
-        elif cov < 0.75:
-            # Soft penalty for 50-75 % coverage
-            combined[doc_id] *= (0.5 + 0.5 * cov)
+    # ── 7. Soft coverage penalty for 3+ term queries ──────────────────────
+    # Pre-filter already removed hard misses; apply a soft penalty for
+    # 3+ term queries where some (but not all) query terms are absent.
+    if n_unique >= 3:
+        for doc_id in docs:
+            cov = coverage.get(doc_id, 0.0)
+            if cov < COVERAGE_THRESHOLD:
+                combined[doc_id] *= COVERAGE_PENALTY
+            elif cov < 0.75:
+                combined[doc_id] *= (0.5 + 0.5 * cov)
 
-    # ── 7. Proximity boost (positional co-occurrence) ─────────────────────
+    # ── 8. Proximity boost (positional co-occurrence) ─────────────────────
     if doc_content_map and len(query_terms) > 1:
         for doc_id in docs:
             prox = _proximity_score(query_terms, doc_content_map.get(doc_id, ''))
