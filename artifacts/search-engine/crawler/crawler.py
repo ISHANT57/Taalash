@@ -78,10 +78,18 @@ def crawl(seed_urls: list, max_depth: int = 2, max_docs: int = 50,
     conn = get_connection()
     c = conn.cursor()
 
+    # URL patterns that indicate non-content pages — skip entirely
+    _NOISE = ('/w/index.php', 'action=edit', 'action=raw', 'action=history',
+              'action=submit', 'Special:', 'Talk:', 'User:', 'File:',
+              'Help:', 'Portal:', 'Wikipedia:', 'Category:')
+
     while frontier and len(documents) < max_docs:
         url, depth = frontier.popleft()
 
         if url in visited or depth > max_depth:
+            continue
+        # Skip meta / edit / template pages
+        if any(pat in url for pat in _NOISE):
             continue
         visited.add(url)
 

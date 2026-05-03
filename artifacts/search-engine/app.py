@@ -273,7 +273,8 @@ def search():
         doc_content_map=_doc_content_map,
         title_terms_map=_title_terms_map,
         click_scores=click_scores,
-        phrase_terms=processed.get('phrases'),  # [[stemmed tokens], …]
+        phrase_terms=processed.get('phrases'),
+        total_docs=_doc_count,
     )
 
     # ── Step 4: Hydrate results from DB ───────────────────────────────────
@@ -281,9 +282,15 @@ def search():
     doc_ids  = []
     clicked_set = set(click_scores.keys()) if click_scores else set()
 
+    # URL patterns that indicate crawler noise (Wikipedia edit/template/action pages)
+    _NOISE_URL_PATTERNS = ('/w/index.php', 'action=edit', 'action=raw',
+                           'action=history', 'Template:', 'Special:')
+
     if ranked:
         conn = get_connection()
         c    = conn.cursor()
+        seen_urls:   set = set()   # deduplicate by canonical URL
+        seen_titles: set = set()   # deduplicate by normalised title (catches same-title pages)
         for doc_id, score in ranked:
             c.execute(
                 'SELECT doc_id, url, title, content FROM documents WHERE doc_id = %s',
@@ -291,8 +298,22 @@ def search():
             )
             row = c.fetchone()
             if row:
+                url = row['url']
+                # Skip Wikipedia meta-pages (edit, template, history, etc.)
+                if any(pat in url for pat in _NOISE_URL_PATTERNS):
+                    continue
+                if url in seen_urls:
+                    continue
+                # Normalise title: lowercase, strip "- wikipedia" suffix
+                import re as _re
+                norm_title = _re.sub(r'\s*[-–]\s*wikipedia\s*$', '',
+                                     row['title'].lower().strip())
+                if norm_title in seen_titles:
+                    continue
+                seen_urls.add(url)
+                seen_titles.add(norm_title)
                 # Determine which extra signals fired for this result
-                in_title   = bool(_title_terms_map.get(doc_id, set()) & set(query_terms))
+                in_title    = bool(_title_terms_map.get(doc_id, set()) & set(query_terms))
                 click_boost = doc_id in clicked_set
                 results.append({
                     'doc_id':      row['doc_id'],
@@ -395,6 +416,7 @@ def api_eval():
         raw_query=query, doc_content_map=_doc_content_map,
         title_terms_map=_title_terms_map,
         phrase_terms=processed.get('phrases'),
+        total_docs=_doc_count,
     )
     return jsonify(evaluate_query(query, [d for d, _ in ranked]))
 
@@ -407,6 +429,7 @@ def api_eval_batch():
         doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
         doc_content_map=_doc_content_map,
         title_terms_map=_title_terms_map,
+        total_docs=_doc_count,
     ))
 
 

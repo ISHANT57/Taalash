@@ -100,7 +100,8 @@ def evaluate_query(query: str, retrieved_ids: list) -> dict:
 
 
 def run_batch_evaluation(rank_fn, index, idf, doc_lengths=None, avg_doc_len=None,
-                         doc_content_map=None, title_terms_map=None) -> dict:
+                         doc_content_map=None, title_terms_map=None,
+                         total_docs=None) -> dict:
     """
     Run evaluation over all labeled test queries.
     Returns mean Average Precision (MAP) and per-query breakdown.
@@ -123,6 +124,7 @@ def run_batch_evaluation(rank_fn, index, idf, doc_lengths=None, avg_doc_len=None
             doc_content_map=doc_content_map,
             title_terms_map=title_terms_map or {},
             phrase_terms=processed.get('phrases'),
+            total_docs=total_docs,
         )
         doc_ids = [doc_id for doc_id, _ in ranked]
         metrics = evaluate_query(query, doc_ids)
