@@ -1,0 +1,18 @@
+# Render Blueprint for TAALASH search engine.
+# One-click path: Render dashboard -> New -> Blueprint -> pick this repo.
+# You will be prompted to paste NEON_DATABASE_URL (kept secret; not stored in git).
+services:
+  - type: web
+    name: taalash-search
+    runtime: python
+    plan: free
+    buildCommand: pip install -r artifacts/search-engine/requirements.txt
+    startCommand: gunicorn --chdir artifacts/search-engine app:app --workers 1 --timeout 120 --bind 0.0.0.0:$PORT
+    healthCheckPath: /
+    envVars:
+      - key: NEON_DATABASE_URL   # paste your Neon connection string here in the Render UI
+        sync: false
+      - key: SECRET_KEY          # auto-generated strong secret
+        generateValue: true
+      - key: PYTHON_VERSION
+        value: "3.12.7"
