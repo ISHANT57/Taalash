@@ -9,4 +9,5 @@ dependencies = [
     "nltk>=3.9.4",
     "psycopg2-binary>=2.9.12",
     "requests>=2.33.1",
+    "wikipedia>=1.4.0",
 ]

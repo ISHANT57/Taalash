@@ -66,6 +66,29 @@ def _md5(text: str) -> str:
     return hashlib.md5(text.encode('utf-8')).hexdigest()
 
 
+def _retry(fn, *args, tries: int = 4, base_delay: float = 1.5, **kwargs):
+    """
+    Retry a Wikipedia API call with exponential backoff.
+
+    Under bulk load Wikipedia rate-limits by returning a non-JSON error page,
+    which surfaces inside the `wikipedia` package as a JSONDecodeError. Without
+    a retry the article is silently dropped. DisambiguationError / PageError are
+    re-raised immediately (they are meaningful, not transient).
+    """
+    last_err = None
+    for i in range(tries):
+        try:
+            return fn(*args, **kwargs)
+        except (wikipedia.exceptions.DisambiguationError,
+                wikipedia.exceptions.PageError):
+            raise
+        except Exception as e:          # transient (rate-limit / network)
+            last_err = e
+            time.sleep(base_delay * (i + 1))
+    if last_err:
+        raise last_err
+
+
 def import_topic_pack(pack_name: str, max_articles: int = 20) -> dict:
     """
     Fetch Wikipedia articles for a predefined topic pack and store to NeonDB.
@@ -104,23 +127,25 @@ def _import_articles(topics: list) -> dict:
             # This handles slight variations ("World war 2" → "World War II"),
             # missing articles, and disambiguation far more robustly than a
             # direct page() call with an exact title requirement.
-            search_results = wikipedia.search(topic, results=3)
+            search_results = _retry(wikipedia.search, topic, results=3)
             if not search_results:
                 print(f'[WikiImport] No results for: {topic}')
                 errors += 1
                 time.sleep(REQUEST_DELAY)
                 continue
 
-            # Try each search result until one loads cleanly
+            # Try each search result until one loads cleanly (with retry on
+            # transient rate-limit errors so articles are not silently dropped).
             page = None
             for candidate in search_results:
                 try:
-                    page = wikipedia.page(candidate, auto_suggest=False,
-                                          redirect=True)
+                    page = _retry(wikipedia.page, candidate,
+                                  auto_suggest=False, redirect=True)
                     break
                 except wikipedia.exceptions.DisambiguationError as de:
                     try:
-                        page = wikipedia.page(de.options[0], auto_suggest=False)
+                        page = _retry(wikipedia.page, de.options[0],
+                                      auto_suggest=False)
                         break
                     except Exception:
                         continue

@@ -21,6 +21,27 @@ DOC_LENGTHS_CACHE = os.path.join(os.path.dirname(__file__), '..', 'data', 'doc_l
 TITLE_TERMS_CACHE = os.path.join(os.path.dirname(__file__), '..', 'data', 'title_terms.json')
 
 
+def _batch_update_doc_meta(cursor, rows: list):
+    """
+    Update (doc_length, stemmed_title) for many docs in ONE round-trip.
+    `rows` is a list of (doc_length, stemmed_title, doc_id) tuples.
+    Replaces a per-doc UPDATE loop — the dominant cost when the DB is remote.
+    """
+    if not rows:
+        return
+    psycopg2.extras.execute_values(
+        cursor,
+        """UPDATE documents AS d
+              SET doc_length    = v.dl,
+                  stemmed_title = v.st
+             FROM (VALUES %s) AS v(dl, st, did)
+            WHERE d.doc_id = v.did""",
+        rows,
+        template='(%s::int, %s::text, %s::int)',
+        page_size=500,
+    )
+
+
 def build_index(documents: list = None) -> dict:
     """
     Build the inverted index from all documents in the DB.
@@ -100,12 +121,7 @@ def build_index(documents: list = None) -> dict:
         (doc_lengths.get(d, 0), title_terms_db.get(d, ''), d)
         for d in set(list(doc_lengths) + list(title_terms_db))
     ]
-    if update_rows:
-        for length, stemmed_title, doc_id in update_rows:
-            c.execute(
-                'UPDATE documents SET doc_length = %s, stemmed_title = %s WHERE doc_id = %s',
-                (length, stemmed_title, doc_id),
-            )
+    _batch_update_doc_meta(c, update_rows)
 
     conn.commit()
     conn.close()
@@ -117,6 +133,140 @@ def build_index(documents: list = None) -> dict:
     print(f"[Indexer] Built index: {len(inverted_index)} unique terms, "
           f"{len(documents)} docs, {len(posting_rows)} postings.")
     return dict(inverted_index)
+
+
+def index_new_documents(documents: list = None) -> dict:
+    """
+    INCREMENTAL indexing — index only documents not yet indexed and APPEND
+    their postings, without the full `DELETE FROM inverted_index` + rebuild.
+
+    A document counts as "not yet indexed" when its `doc_length IS NULL`
+    (the crawler / importers insert new rows without a doc_length). This makes
+    large ingests O(new docs) instead of O(whole corpus), so reindexing after
+    a crawl stays fast even as the corpus grows into the thousands.
+
+    Side effects: inserts new postings into `inverted_index`, sets each new
+    doc's `doc_length` + `stemmed_title`, and merges the new data into the
+    on-disk JSON caches so a later restart stays consistent with the DB.
+
+    Returns {index, doc_lengths, title_terms, count} for the NEW docs only,
+    so the caller can merge them into its in-memory state (no full reload).
+    """
+    conn = get_connection()
+    c    = conn.cursor()
+
+    if documents is None:
+        c.execute('SELECT doc_id, title, content FROM documents '
+                  'WHERE doc_length IS NULL')
+        rows      = c.fetchall()
+        documents = [
+            {'doc_id': r['doc_id'], 'title': r['title'] or '', 'content': r['content'] or ''}
+            for r in rows
+        ]
+
+    if not documents:
+        conn.close()
+        return {'index': {}, 'doc_lengths': {}, 'title_terms': {}, 'count': 0}
+
+    new_index:   dict = defaultdict(dict)
+    new_lengths: dict = {}
+    new_titles:  dict = {}
+
+    for doc in documents:
+        doc_id  = doc.get('doc_id')
+        content = doc.get('content', '') or ''
+        title   = doc.get('title', '')   or ''
+        if not doc_id:
+            continue
+
+        stemmed_title = ' '.join(preprocess(tokenize(title)))
+        body_tokens   = preprocess(tokenize(content))
+        total         = len(body_tokens)
+
+        if total == 0:
+            # Mark as indexed (length 0) so it is not rescanned every ingest.
+            c.execute(
+                'UPDATE documents SET doc_length = 0, stemmed_title = %s WHERE doc_id = %s',
+                (stemmed_title, doc_id),
+            )
+            continue
+
+        new_lengths[doc_id] = total
+        new_titles[doc_id]  = stemmed_title
+
+        term_positions: dict = defaultdict(list)
+        for pos, term in enumerate(body_tokens):
+            term_positions[term].append(pos)
+        for term, positions in term_positions.items():
+            new_index[term][doc_id] = {
+                'tf':        round(len(positions) / total, 6),
+                'positions': positions,
+            }
+
+    # ── Append new postings only (no DELETE of existing rows) ──────────────
+    posting_rows = [
+        (term, doc_id, info['tf'], json.dumps(info['positions']))
+        for term, postings in new_index.items()
+        for doc_id, info in postings.items()
+    ]
+    if posting_rows:
+        psycopg2.extras.execute_values(
+            c,
+            'INSERT INTO inverted_index (term, doc_id, tf, positions) VALUES %s',
+            posting_rows,
+            page_size=500,
+        )
+
+    # Persist doc_length + stemmed_title for the docs that produced tokens.
+    _batch_update_doc_meta(
+        c, [(new_lengths[d], new_titles.get(d, ''), d) for d in new_lengths]
+    )
+
+    conn.commit()
+    conn.close()
+
+    _merge_into_caches(dict(new_index), new_lengths, new_titles)
+
+    print(f"[Indexer] Incremental: +{len(new_lengths)} docs indexed, "
+          f"{len(posting_rows)} new postings, {len(new_index)} terms touched.")
+    return {
+        'index':       dict(new_index),
+        'doc_lengths': new_lengths,
+        'title_terms': new_titles,
+        'count':       len(new_lengths),
+    }
+
+
+def _merge_into_caches(new_index: dict, new_lengths: dict, new_titles: dict):
+    """Merge incrementally-indexed data into the three on-disk JSON caches."""
+    # Inverted index cache: {term: {doc_id(str): {tf, positions}}}
+    cache = {}
+    if os.path.exists(INDEX_CACHE_PATH):
+        with open(INDEX_CACHE_PATH, 'r') as f:
+            cache = json.load(f)
+    for term, postings in new_index.items():
+        bucket = cache.setdefault(term, {})
+        for doc_id, info in postings.items():
+            bucket[str(doc_id)] = info
+    _save_cache(cache)
+
+    # Doc-length cache
+    lengths = {}
+    if os.path.exists(DOC_LENGTHS_CACHE):
+        with open(DOC_LENGTHS_CACHE, 'r') as f:
+            lengths = json.load(f)
+    for doc_id, val in new_lengths.items():
+        lengths[str(doc_id)] = val
+    _save_doc_lengths(lengths)
+
+    # Stemmed-title cache
+    titles = {}
+    if os.path.exists(TITLE_TERMS_CACHE):
+        with open(TITLE_TERMS_CACHE, 'r') as f:
+            titles = json.load(f)
+    for doc_id, val in new_titles.items():
+        titles[str(doc_id)] = val
+    _save_title_terms(titles)
 
 
 # ── Loaders ────────────────────────────────────────────────────────────────

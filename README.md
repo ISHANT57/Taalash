@@ -113,7 +113,8 @@ Weak matches are pruned by a score threshold, and duplicate/noise pages
 | `/compare?q=` | A/B compare two ranking presets side by side |
 | `/visualize` | Interactive query-pipeline & inverted-index explorer |
 | `/admin` | Analytics dashboard (top / recent / zero-result queries, index stats) |
-| `/reindex` | Rebuild the inverted index (POST) |
+| `/reindex` | Full rebuild of the inverted index (POST) |
+| `/reindex/new` | **Incremental** index — indexes only newly-added docs (POST, JSON) |
 
 ## API endpoints
 
