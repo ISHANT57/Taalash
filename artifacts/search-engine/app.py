@@ -30,10 +30,10 @@ from flask import Flask, jsonify, redirect, render_template, request, send_from_
 sys.path.insert(0, os.path.dirname(__file__))
 
 from database.db import get_connection, init_db
-from indexing.indexer import (
-    build_index, compute_idf,
-    load_index, load_doc_lengths, load_title_terms,
-    get_vocabulary,
+from indexing.indexer import build_index, index_new_documents, compute_idf
+from query.retrieval import (
+    fetch_postings, fetch_doc_meta, fetch_contents,
+    term_doc_freqs, corpus_stats, load_vocabulary, doc_terms,
 )
 from query.query_processor import (
     get_click_scores, get_suggestions,
@@ -49,47 +49,136 @@ app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'ir-search-engine-dev')
 
 # ─────────────────────────────────────────────────────────────
-# Global in-memory state
+# Lightweight, memory-safe state
 # ─────────────────────────────────────────────────────────────
-_index            = {}     # {term: {doc_id: {tf, positions}}}
-_idf              = {}     # {term: float}
-_vocabulary       = set()
+# We no longer keep the whole inverted index or every document's text resident
+# in RAM (that OOMs a 512 MB instance). Only tiny corpus-wide stats + the
+# spell-check vocabulary are cached; per-query data is fetched from PostgreSQL
+# on demand via query.retrieval (see _retrieve()).
 _doc_count        = 0
-_doc_lengths      = {}     # {doc_id: int}        — BM25 length normalisation
 _avg_doc_len      = 300.0
-_doc_content_map  = {}     # {doc_id: str}         — proximity / phrase check
-_title_terms_map  = {}     # {doc_id: set(str)}    — field-weighted scoring
+_vocabulary       = None    # lazily loaded set of indexed (stemmed) terms
 _crawl_status     = {'running': False, 'message': ''}
 
+# Cap on candidate docs whose full text we pull for proximity scoring, per query.
+_PROXIMITY_CAP    = 1500
 
-def _reload_index():
-    global _index, _idf, _vocabulary, _doc_count
-    global _doc_lengths, _avg_doc_len, _doc_content_map, _title_terms_map
 
-    conn = get_connection()
-    c    = conn.cursor()
-    c.execute('SELECT COUNT(*) AS n FROM documents')
-    _doc_count = c.fetchone()['n']
+def _refresh_stats():
+    """Reload only the cheap corpus-wide numbers. Called after any indexing."""
+    global _doc_count, _avg_doc_len, _vocabulary
+    _doc_count, _avg_doc_len = corpus_stats()
+    _vocabulary = None        # force lazy reload of the vocabulary on next use
+    print(f"[App] Stats refreshed: {_doc_count} docs, avg_len={_avg_doc_len:.0f} tokens.")
 
-    # Load content + title for proximity / phrase / field-weight scoring
-    c.execute('SELECT doc_id, content, stemmed_title FROM documents')
-    rows = c.fetchall()
-    _doc_content_map = {r['doc_id']: r['content'] or '' for r in rows}
-    _title_terms_map = {
-        r['doc_id']: set((r['stemmed_title'] or '').split())
-        for r in rows
-    }
-    conn.close()
 
-    if _doc_count > 0:
-        _index       = load_index()
-        _idf         = compute_idf(_index, _doc_count)
-        _vocabulary  = get_vocabulary(_index)
-        _doc_lengths = load_doc_lengths()
-        _avg_doc_len = (sum(_doc_lengths.values()) / len(_doc_lengths)
-                        if _doc_lengths else 300.0)
-        print(f"[App] Index loaded: {len(_index)} terms, {_doc_count} docs, "
-              f"avg_len={_avg_doc_len:.0f} tokens.")
+def _get_vocab() -> set:
+    """Lazily load + cache the spell-correct vocabulary (set of stemmed terms)."""
+    global _vocabulary
+    if _vocabulary is None:
+        _vocabulary = load_vocabulary()
+    return _vocabulary
+
+
+def _retrieve(processed: dict) -> dict:
+    """
+    Fetch ONLY what this query needs from PostgreSQL: postings for the query's
+    terms, plus doc_length / stemmed_title (and, for multi-term queries, full
+    content) for the candidate documents. Returns a context dict shaped like the
+    keyword arguments the ranker expects. This replaces the old always-resident
+    in-memory index and is what keeps the process inside 512 MB.
+    """
+    ctx = {'index': {}, 'idf': {}, 'doc_lengths': {}, 'title_terms': {}, 'content_map': {}}
+    query_terms = processed.get('terms') or []
+    if not query_terms:
+        return ctx
+
+    # Every term we might touch = query terms + tokens inside quoted phrases
+    all_terms = set(query_terms)
+    for phrase in processed.get('phrases') or []:
+        all_terms.update(phrase)
+
+    mini_index = fetch_postings(all_terms)
+    if not mini_index:
+        return ctx
+    ctx['index'] = mini_index
+    ctx['idf']   = compute_idf(mini_index, _doc_count)
+
+    # Candidate docs = union of the query terms' posting lists
+    candidates: set = set()
+    for term in query_terms:
+        if term in mini_index:
+            candidates.update(mini_index[term].keys())
+
+    if candidates:
+        doc_lengths, title_terms = fetch_doc_meta(candidates)
+        ctx['doc_lengths'] = doc_lengths
+        ctx['title_terms'] = title_terms
+        # Proximity needs full text, but only for multi-term queries and only
+        # when the candidate set is small enough to stay memory-safe.
+        if len(query_terms) > 1 and len(candidates) <= _PROXIMITY_CAP:
+            ctx['content_map'] = fetch_contents(candidates)
+    return ctx
+
+
+def _rank_processed(processed: dict, raw_query: str, top_k: int = 20,
+                    weights=None, click_scores=None):
+    """Retrieve + rank an already-processed query. Returns (ranked, ctx)."""
+    ctx = _retrieve(processed)
+    if not ctx['index']:
+        return [], ctx
+    kwargs = dict(
+        top_k=top_k,
+        doc_lengths=ctx['doc_lengths'],
+        avg_doc_len=_avg_doc_len,
+        raw_query=raw_query,
+        doc_content_map=ctx['content_map'],
+        title_terms_map=ctx['title_terms'],
+        click_scores=click_scores,
+        phrase_terms=processed.get('phrases'),
+        total_docs=_doc_count,
+        base_query_terms=processed.get('base_terms'),
+        entity_expansions=processed.get('entity_expansions', []),
+    )
+    if weights is not None:
+        kwargs['weights'] = weights
+    ranked = rank(processed['terms'], ctx['index'], ctx['idf'], **kwargs)
+    return ranked, ctx
+
+
+def _explain_processed(processed: dict, raw_query: str, top_k: int = 10,
+                       click_scores=None):
+    """Like _rank_processed but returns (ranked, signals, ctx) via explain_rank."""
+    ctx = _retrieve(processed)
+    if not ctx['index']:
+        return [], {}, ctx
+    ranked, signals = explain_rank(
+        processed['terms'], ctx['index'], ctx['idf'],
+        top_k=top_k,
+        doc_lengths=ctx['doc_lengths'],
+        avg_doc_len=_avg_doc_len,
+        doc_content_map=ctx['content_map'],
+        title_terms_map=ctx['title_terms'],
+        click_scores=click_scores,
+        phrase_terms=processed.get('phrases'),
+        total_docs=_doc_count,
+        base_query_terms=processed.get('base_terms'),
+        entity_expansions=processed.get('entity_expansions', []),
+    )
+    return ranked, signals, ctx
+
+
+def _index_incremental() -> int:
+    """
+    Index only newly-added (unindexed) documents. `index_new_documents()`
+    persists the new postings + per-doc metadata to PostgreSQL; we then refresh
+    only the cheap corpus stats (there is no in-memory index to merge any more).
+    Returns the number of documents newly indexed.
+    """
+    result = index_new_documents()
+    _refresh_stats()
+    print(f"[App] Incremental index: +{result['count']} docs, now {_doc_count} docs.")
+    return result['count']
 
 
 # ─────────────────────────────────────────────────────────────
@@ -150,7 +239,7 @@ def _seed_sample_docs():
     conn.close()
     if docs_inserted:
         build_index(docs_inserted)
-        _reload_index()
+        _refresh_stats()
         print(f"[App] Seeded {len(docs_inserted)} sample IR docs.")
 
 
@@ -220,9 +309,11 @@ def _background_crawl():
     try:
         from crawler.crawler import crawl as do_crawl
         docs, _ = do_crawl(FAMOUS_SEEDS, max_depth=1, max_docs=80, same_domain_only=False)
-        _crawl_status['message'] = f'Crawled {len(docs)} pages. Rebuilding index…'
-        build_index()
-        _reload_index()
+        _crawl_status['message'] = f'Crawled {len(docs)} pages. Indexing new docs…'
+        # Incremental: index only the newly crawled pages. Avoids the full
+        # `DELETE FROM inverted_index` + rebuild that used to wipe the DB index
+        # on every startup (leaving it empty if the rebuild was interrupted).
+        _index_incremental()
         from evaluation.dataset import seed_judgments_to_db
         seed_judgments_to_db()
         _crawl_status = {'running': False, 'message': f'Done — {len(docs)} pages indexed.'}
@@ -257,7 +348,6 @@ def urlencode_filter(s: str) -> str:
 # ─────────────────────────────────────────────────────────────
 with app.app_context():
     init_db()
-    _reload_index()
 
     conn = get_connection()
     c    = conn.cursor()
@@ -266,10 +356,14 @@ with app.app_context():
     conn.close()
 
     if _existing == 0:
+        # Empty DB: seed a few docs and kick off a one-time starter crawl.
         _seed_sample_docs()
+        t = threading.Thread(target=_background_crawl, daemon=True)
+        t.start()
+    # If docs already exist (e.g. a populated Neon DB in production), skip the
+    # auto-crawl so restarts stay fast and memory-light.
 
-    t = threading.Thread(target=_background_crawl, daemon=True)
-    t.start()
+    _refresh_stats()
 
 
 # ─────────────────────────────────────────────────────────────
@@ -338,8 +432,8 @@ def search():
     no_correct  = request.args.get('nocorrect') == '1'
     processed   = process_query(
         raw_query,
-        vocabulary=_vocabulary,
-        index=_index,
+        vocabulary=_get_vocab(),
+        df_lookup=term_doc_freqs,
         correct_spelling=not no_correct,
         use_synonyms=True,
     )
@@ -350,21 +444,8 @@ def search():
     click_scores = get_click_scores(raw_query)
 
     # ── Step 3: BM25 + field weight + phrase + proximity + click rank ─────
-    ranked = rank(
-        query_terms,
-        _index,
-        _idf,
-        top_k=20,
-        doc_lengths=_doc_lengths,
-        avg_doc_len=_avg_doc_len,
-        raw_query=raw_query,
-        doc_content_map=_doc_content_map,
-        title_terms_map=_title_terms_map,
-        click_scores=click_scores,
-        phrase_terms=processed.get('phrases'),
-        total_docs=_doc_count,
-        base_query_terms=processed.get('base_terms'),
-        entity_expansions=processed.get('entity_expansions', []),
+    ranked, _ctx = _rank_processed(
+        processed, raw_query, top_k=20, click_scores=click_scores,
     )
 
     # ── Step 4: Hydrate results from DB ───────────────────────────────────
@@ -406,7 +487,7 @@ def search():
                 # and no meaningful term match exists in this document
                 if score <= 0.0:
                     continue
-                in_title    = bool(_title_terms_map.get(doc_id, set()) & set(query_terms))
+                in_title    = bool(_ctx['title_terms'].get(doc_id, set()) & set(query_terms))
                 click_boost = doc_id in clicked_set
                 results.append({
                     'doc_id':      row['doc_id'],
@@ -464,8 +545,7 @@ def crawl():
     from crawler.crawler import crawl as do_crawl
     documents, _ = do_crawl(seed_urls, max_depth=max_depth, max_docs=max_docs,
                              same_domain_only=same_domain)
-    build_index()
-    _reload_index()
+    _index_incremental()   # index only the newly crawled docs
     return render_template('crawl.html', success=True, doc_count=len(documents),
                            crawl_status=_crawl_status)
 
@@ -495,10 +575,9 @@ def import_wikipedia():
                                    error='Select a topic pack or enter custom topics.',
                                    crawl_status=_crawl_status)
 
-        # Rebuild index with the new articles
+        # Index only the newly imported articles (incremental — no full rebuild)
         if result['imported'] > 0:
-            build_index()
-            _reload_index()
+            _index_incremental()
 
         return render_template(
             'crawl.html',
@@ -514,9 +593,21 @@ def import_wikipedia():
 
 @app.route('/reindex', methods=['POST'])
 def reindex():
+    """Full rebuild — re-tokenises the entire corpus. Use after edits/deletes."""
     build_index()
-    _reload_index()
+    _refresh_stats()
     return redirect(url_for('admin'))
+
+
+@app.route('/reindex/new', methods=['POST'])
+def reindex_new():
+    """
+    Incremental index — indexes only documents added since the last index
+    (doc_length IS NULL). Fast; use this after crawls / bulk ingests.
+    Returns JSON so scripts can call it: {"indexed": N, "documents": total}.
+    """
+    count = _index_incremental()
+    return jsonify({'indexed': count, 'documents': _doc_count})
 
 
 @app.route('/admin')
@@ -611,22 +702,16 @@ def compare():
                                query='', results_a=[], results_b=[],
                                preset_a=preset_a, preset_b=preset_b)
 
-    processed    = process_query(q, vocabulary=_vocabulary, index=_index)
+    processed    = process_query(q, vocabulary=_get_vocab(), df_lookup=term_doc_freqs)
     click_scores = get_click_scores(q)
     _NOISE       = ('/w/index.php', 'action=edit', 'action=raw',
                     'action=history', 'Template:', 'Special:')
 
     def _run_preset(key):
         preset  = RANK_PRESETS[key]
-        ranked  = rank(
-            processed['terms'], _index, _idf, top_k=10,
-            doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
-            raw_query=q, doc_content_map=_doc_content_map,
-            title_terms_map=_title_terms_map, click_scores=click_scores,
-            phrase_terms=processed.get('phrases'), total_docs=_doc_count,
-            base_query_terms=processed.get('base_terms'),
-            entity_expansions=processed.get('entity_expansions', []),
-            weights=preset['weights'],
+        ranked, _ = _rank_processed(
+            processed, q, top_k=10, weights=preset['weights'],
+            click_scores=click_scores,
         )
         out  = []
         seen = set()
@@ -665,16 +750,10 @@ def search_export():
     if not raw_query:
         return redirect(url_for('index'))
 
-    processed    = process_query(raw_query, vocabulary=_vocabulary, index=_index)
+    processed    = process_query(raw_query, vocabulary=_get_vocab(), df_lookup=term_doc_freqs)
     click_scores = get_click_scores(raw_query)
-    ranked = rank(
-        processed['terms'], _index, _idf, top_k=20,
-        doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
-        raw_query=raw_query, doc_content_map=_doc_content_map,
-        title_terms_map=_title_terms_map, click_scores=click_scores,
-        phrase_terms=processed.get('phrases'), total_docs=_doc_count,
-        base_query_terms=processed.get('base_terms'),
-        entity_expansions=processed.get('entity_expansions', []),
+    ranked, _ = _rank_processed(
+        processed, raw_query, top_k=20, click_scores=click_scores,
     )
 
     _NOISE = ('/w/index.php', 'action=edit', 'action=raw',
@@ -732,17 +811,8 @@ def api_eval():
     query = request.args.get('q', '').strip()
     if not query:
         return jsonify({'error': 'No query provided'}), 400
-    processed = process_query(query, vocabulary=_vocabulary, index=_index)
-    ranked    = rank(
-        processed['terms'], _index, _idf, top_k=20,
-        doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
-        raw_query=query, doc_content_map=_doc_content_map,
-        title_terms_map=_title_terms_map,
-        phrase_terms=processed.get('phrases'),
-        total_docs=_doc_count,
-        base_query_terms=processed.get('base_terms'),
-        entity_expansions=processed.get('entity_expansions', []),
-    )
+    processed = process_query(query, vocabulary=_get_vocab(), df_lookup=term_doc_freqs)
+    ranked, _ = _rank_processed(processed, query, top_k=20)
     return jsonify(evaluate_query(query, [d for d, _ in ranked]))
 
 
@@ -750,11 +820,8 @@ def api_eval():
 def api_eval_batch():
     """MAP across all 10 labeled test queries."""
     return jsonify(run_batch_evaluation(
-        rank, _index, _idf,
-        doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
-        doc_content_map=_doc_content_map,
-        title_terms_map=_title_terms_map,
-        total_docs=_doc_count,
+        rank, _retrieve,
+        total_docs=_doc_count, avg_doc_len=_avg_doc_len,
     ))
 
 
@@ -763,11 +830,17 @@ def api_similar():
     import math as _math
     doc_id = int(request.args.get('doc_id', 0))
 
+    # Fetch this document's own term vector, then pull postings for just those
+    # terms (memory-safe more-like-this — no full index resident in RAM).
+    src_tf = doc_terms(doc_id)                 # {term: tf}
+    mini   = fetch_postings(src_tf.keys())     # {term: {doc_id: {tf, positions}}}
+    idf    = compute_idf(mini, _doc_count)
+
     # Build source doc's TF-IDF weight vector (top 80 terms by weight)
     src_terms = {}
-    for term, posting in _index.items():
-        if doc_id in posting:
-            w = posting[doc_id]['tf'] * _idf.get(term, 0)
+    for term, tf in src_tf.items():
+        if term in mini:
+            w = tf * idf.get(term, 0)
             if w > 0:
                 src_terms[term] = w
 
@@ -780,10 +853,10 @@ def api_similar():
     # Accumulate unnormalised dot products for candidate docs
     dot: dict = {}
     for term, sw in top_src:
-        for other_id, data in _index[term].items():
+        for other_id, data in mini[term].items():
             if other_id == doc_id:
                 continue
-            ow = data['tf'] * _idf.get(term, 0)
+            ow = data['tf'] * idf.get(term, 0)
             dot[other_id] = dot.get(other_id, 0.0) + sw * ow
 
     if not dot:
@@ -823,17 +896,8 @@ def api_pr_curve():
     if not query:
         return jsonify({'error': 'No query provided'}), 400
 
-    processed = process_query(query, vocabulary=_vocabulary, index=_index)
-    ranked    = rank(
-        processed['terms'], _index, _idf, top_k=20,
-        doc_lengths=_doc_lengths, avg_doc_len=_avg_doc_len,
-        raw_query=query, doc_content_map=_doc_content_map,
-        title_terms_map=_title_terms_map,
-        phrase_terms=processed.get('phrases'),
-        total_docs=_doc_count,
-        base_query_terms=processed.get('base_terms'),
-        entity_expansions=processed.get('entity_expansions', []),
-    )
+    processed = process_query(query, vocabulary=_get_vocab(), df_lookup=term_doc_freqs)
+    ranked, _ = _rank_processed(processed, query, top_k=20)
     doc_ids  = [d for d, _ in ranked]
     relevant = get_relevant_docs(query)
 
@@ -874,8 +938,8 @@ def api_query_trace():
     t0        = _time.time()
     processed = process_query(
         raw_query,
-        vocabulary=_vocabulary,
-        index=_index,
+        vocabulary=_get_vocab(),
+        df_lookup=term_doc_freqs,
         correct_spelling=True,
         use_synonyms=True,
     )
@@ -884,26 +948,16 @@ def api_query_trace():
     click_scores = get_click_scores(raw_query)
 
     t1 = _time.time()
-    ranked, signals = explain_rank(
-        processed['terms'], _index, _idf,
-        top_k=10,
-        doc_lengths=_doc_lengths,
-        avg_doc_len=_avg_doc_len,
-        doc_content_map=_doc_content_map,
-        title_terms_map=_title_terms_map,
-        click_scores=click_scores,
-        phrase_terms=processed.get('phrases'),
-        total_docs=_doc_count,
-        base_query_terms=processed.get('base_terms'),
-        entity_expansions=processed.get('entity_expansions', []),
+    ranked, signals, _ctx = _explain_processed(
+        processed, raw_query, top_k=10, click_scores=click_scores,
     )
     t_rank = _time.time() - t1
 
     # Count unique candidate docs (before ranking filters)
     candidates: set = set()
     for t in processed['terms']:
-        if t in _index:
-            candidates.update(_index[t].keys())
+        if t in _ctx['index']:
+            candidates.update(_ctx['index'][t].keys())
 
     # Hydrate top results with titles
     results = []
@@ -963,7 +1017,8 @@ def api_term_info():
     stems = preprocess(tokenize(raw_term))
     stemmed = stems[0] if stems else raw_term
 
-    if stemmed not in _index:
+    _pos_index = fetch_postings([stemmed])
+    if stemmed not in _pos_index:
         return jsonify({
             'term':    raw_term,
             'stemmed': stemmed,
@@ -971,11 +1026,11 @@ def api_term_info():
             'df':      0,
         })
 
-    posting = _index[stemmed]
+    posting = _pos_index[stemmed]
     df      = len(posting)
     N       = max(1, _doc_count)
     idf_robertson = max(1e-9, _math.log((N - df + 0.5) / (df + 0.5)))
-    idf_smoothed  = _idf.get(stemmed, 0.0)
+    idf_smoothed  = compute_idf(_pos_index, _doc_count).get(stemmed, 0.0)
 
     top_doc_ids = sorted(
         posting.keys(),

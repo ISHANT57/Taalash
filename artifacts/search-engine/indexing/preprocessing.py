@@ -74,7 +74,8 @@ def preprocess(tokens: list) -> list:
     return stem_tokens(remove_stopwords(tokens))
 
 
-def spell_correct(query: str, vocabulary: set, index: dict = None) -> str:
+def spell_correct(query: str, vocabulary: set, index: dict = None,
+                  df_lookup=None) -> str:
     """
     Spell correction using edit-distance 1 with index-frequency guidance.
 
@@ -82,15 +83,27 @@ def spell_correct(query: str, vocabulary: set, index: dict = None) -> str:
     the original term is genuinely absent from the index.
 
     Algorithm:
-    1. Stem the word; if the stemmed form appears in the index → keep as-is.
+    1. Stem the word; if the stemmed form is in the vocabulary → keep as-is.
     2. Generate all edit-distance-1 neighbours that are in the vocabulary.
-    3. Stem each neighbour and count their index postings.
+    3. Stem each neighbour and count their document frequency.
     4. Only substitute if the best candidate has ≥ MIN_POSTINGS documents
        (avoids replacing proper nouns / out-of-corpus names with rare words).
-    5. Among valid candidates pick the one with the most index postings
+    5. Among valid candidates pick the one with the highest document frequency
        (frequency-based, NOT shortest-word — shortest-word caused "sitare"→"stare").
+
+    Memory note: `df_lookup(terms)->{term:df}` fetches document frequencies from
+    the DB for just the handful of candidate terms, so the full inverted index no
+    longer has to live in RAM. The legacy `index` dict is still accepted as a
+    fallback (used by offline tests).
     """
     MIN_POSTINGS = 5   # minimum index hits required before we trust a correction
+
+    def _df(term: str) -> int:
+        if df_lookup is not None:
+            return df_lookup([term]).get(term, 0)
+        if index is not None:
+            return len(index.get(term, {}))
+        return 1
 
     words = query.split()
     corrected = []
@@ -100,9 +113,9 @@ def spell_correct(query: str, vocabulary: set, index: dict = None) -> str:
             corrected.append(word)
             continue
 
-        # If the stemmed form is in the index → the word is valid, keep it
+        # If the stemmed form is a known index term → the word is valid, keep it
         stemmed_orig = _stem(word)
-        if index is not None and stemmed_orig in index:
+        if stemmed_orig in vocabulary or (index is not None and stemmed_orig in index):
             corrected.append(word)
             continue
 
@@ -112,12 +125,18 @@ def spell_correct(query: str, vocabulary: set, index: dict = None) -> str:
             corrected.append(word)
             continue
 
-        # Score each candidate by index posting count (stem → index lookup)
+        # Batch document-frequency lookup for all candidate stems (one DB round-trip)
+        stem_of  = {cand: _stem(cand) for cand in candidates}
+        if df_lookup is not None:
+            df_map = df_lookup(list(stem_of.values()))
+        else:
+            df_map = {s: (len(index.get(s, {})) if index else 1) for s in stem_of.values()}
+
+        # Score each candidate by document frequency (stem → df lookup)
         best_word   = None
         best_count  = 0
-        for cand in candidates:
-            stemmed_cand = _stem(cand)
-            count = len(index.get(stemmed_cand, {})) if index else 1
+        for cand, stemmed_cand in stem_of.items():
+            count = df_map.get(stemmed_cand, 0)
             if count > best_count:
                 best_count, best_word = count, cand
 

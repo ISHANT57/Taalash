@@ -147,7 +147,7 @@ def parse_phrases(raw_query: str) -> tuple[list, str]:
     return phrases, rest
 
 
-def _spell_correct_safe(text: str, vocabulary: set, index: dict) -> str:
+def _spell_correct_safe(text: str, vocabulary: set, index: dict, df_lookup=None) -> str:
     """
     Spell-correct text while preserving protected tokens (acronyms, years,
     numbers).  Processes each whitespace-separated token individually and
@@ -159,7 +159,8 @@ def _spell_correct_safe(text: str, vocabulary: set, index: dict) -> str:
 
     def flush_buf():
         if unprotected_buf:
-            corrected = spell_correct(' '.join(unprotected_buf), vocabulary, index=index)
+            corrected = spell_correct(' '.join(unprotected_buf), vocabulary,
+                                      index=index, df_lookup=df_lookup)
             result.extend(corrected.split())
             unprotected_buf.clear()
 
@@ -203,6 +204,7 @@ def process_query(
     correct_spelling: bool = True,
     use_synonyms: bool = True,
     auto_phrase: bool = True,
+    df_lookup=None,
 ) -> dict:
     """
     Full query transformation pipeline.
@@ -234,7 +236,7 @@ def process_query(
     # Protected tokens (acronyms, years, digits) are excluded from correction.
     corrected_free = free_text
     if correct_spelling and vocabulary and free_text:
-        corrected_free = _spell_correct_safe(free_text, vocabulary, index)
+        corrected_free = _spell_correct_safe(free_text, vocabulary, index, df_lookup=df_lookup)
 
     # Steps 3–4: tokenise + stem free terms
     tokens      = tokenize(corrected_free)

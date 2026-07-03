@@ -145,13 +145,14 @@ def evaluate_query(query: str, retrieved_ids: list) -> dict:
     }
 
 
-def run_batch_evaluation(rank_fn, index, idf, doc_lengths=None, avg_doc_len=None,
-                         doc_content_map=None, title_terms_map=None,
-                         total_docs=None) -> dict:
+def run_batch_evaluation(rank_fn, retrieve_fn, total_docs=None, avg_doc_len=None) -> dict:
     """
     Run evaluation over all labeled test queries.
     Returns MAP, mNDCG@5, mNDCG@10, and per-query breakdown.
     IR concept: MAP is the standard summary metric for ranked IR systems.
+
+    `retrieve_fn(processed) -> ctx` fetches the per-query mini-index + candidate
+    metadata from the DB (memory-safe), so the whole index need not be resident.
     """
     from evaluation.dataset import get_all_test_queries
     from query.query_processor import process_query
@@ -163,14 +164,15 @@ def run_batch_evaluation(rank_fn, index, idf, doc_lengths=None, avg_doc_len=None
 
     for query in get_all_test_queries():
         processed = process_query(query)
+        ctx = retrieve_fn(processed)
         ranked = rank_fn(
-            processed['terms'], index, idf,
+            processed['terms'], ctx['index'], ctx['idf'],
             top_k=20,
-            doc_lengths=doc_lengths,
+            doc_lengths=ctx['doc_lengths'],
             avg_doc_len=avg_doc_len,
             raw_query=query,
-            doc_content_map=doc_content_map,
-            title_terms_map=title_terms_map or {},
+            doc_content_map=ctx['content_map'],
+            title_terms_map=ctx['title_terms'],
             phrase_terms=processed.get('phrases'),
             total_docs=total_docs,
             base_query_terms=processed.get('base_terms'),
