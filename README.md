@@ -69,8 +69,11 @@ Results UI  ◄─────► click feedback stored for future ranking
 
 - **Frontend** — server-rendered Jinja2 templates, Google-style layout, responsive
   cards; JavaScript handles autocomplete, click logging, and lazy panels.
-- **Backend** — Python + Flask ([app.py](artifacts/search-engine/app.py)) with an
-  in-memory index/IDF cache reloaded from the database.
+- **Backend** — Python + Flask ([app.py](artifacts/search-engine/app.py)). Retrieval is
+  lazy: for each query it fetches only the postings and candidate-document data it needs
+  from PostgreSQL ([query/retrieval.py](artifacts/search-engine/query/retrieval.py)), so the
+  full index never has to fit in memory. Only corpus statistics and the spell-check
+  vocabulary are cached in the process.
 - **Storage** — PostgreSQL (NeonDB) for documents, the inverted index, query/click
   logs, and relevance judgments.
 
@@ -157,7 +160,8 @@ PostgreSQL (NeonDB), created automatically on startup by `init_db()`:
 | NLP | NLTK (stopwords, Porter stemmer) |
 | Crawling / parsing | requests + BeautifulSoup 4 |
 | Database | PostgreSQL / NeonDB (`psycopg2-binary`) |
-| Hosting | Replit (autoscale deployment, port 5000) |
+| Serving | Flask dev server locally; gunicorn in production |
+| Hosting | Render blueprint (`render.yaml`, `Procfile`) or Replit (`.replit`, port 5000) |
 
 The surrounding monorepo tooling: pnpm workspaces, Node.js 24, TypeScript 5.9,
 Express 5, Drizzle ORM, Zod, and esbuild.
@@ -184,13 +188,35 @@ python app.py
 
 Then open <http://localhost:5000>.
 
+Environment variables (names only; never commit real values):
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `NEON_DATABASE_URL` | yes | PostgreSQL connection string |
+| `SECRET_KEY` | in production | Flask secret key (a development default is used if unset) |
+| `PORT` | no | Port for `python app.py` (default `5000`) |
+
 On first launch the app creates its schema, seeds a handful of sample IR documents,
 and kicks off a background crawl of ~20 Wikipedia articles to populate the index.
 Use the **Crawl** page to add more pages, or **Reindex** from the admin dashboard
 after importing content.
 
-> On Replit, press **Run** — the `Search Engine` workflow runs
-> `cd artifacts/search-engine && python app.py` and waits for port 5000.
+To grow the corpus beyond the starter crawl, `ingest_sources.py` crawls extra web sources
+(MDN, arXiv, Project Gutenberg) and pulls news datasets from the Hugging Face
+datasets-server API. It only inserts documents, so reindex afterwards:
+
+```bash
+python ingest_sources.py --all     # or --web / --datasets
+```
+
+### Deploying
+
+- **Render:** create a Blueprint from this repo. `render.yaml` installs
+  `artifacts/search-engine/requirements.txt`, starts
+  `gunicorn --chdir artifacts/search-engine app:app`, asks for `NEON_DATABASE_URL`
+  and generates `SECRET_KEY`.
+- **Replit:** press **Run** — the `Search Engine` workflow runs
+  `cd artifacts/search-engine && python app.py` and waits for port 5000.
 
 ---
 
@@ -201,6 +227,7 @@ after importing content.
 ├── artifacts/
 │   ├── search-engine/        ← the TAALASH app (Flask IR engine)
 │   │   ├── app.py            Flask entry point & routes
+│   │   ├── ingest_sources.py bulk corpus ingestion (web sources + datasets)
 │   │   ├── crawler/          BFS web crawler
 │   │   ├── indexing/         tokenizer, preprocessing, parser, inverted index
 │   │   ├── query/            query processor, ranker, synonyms
@@ -209,10 +236,12 @@ after importing content.
 │   │   ├── database/         PostgreSQL connection & schema
 │   │   ├── templates/        Jinja2 HTML pages
 │   │   ├── static/           CSS + favicon
-│   │   └── data/             cached index / doc lengths / title terms
+│   │   └── data/             sample documents, bundled NLTK stopwords, generated index caches (git-ignored)
 │   ├── api-server/           Express 5 + TypeScript API scaffold
 │   └── mockup-sandbox/       React + shadcn/ui component sandbox
 ├── lib/ · scripts/           shared TypeScript packages & tooling
+├── render.yaml · Procfile    Render / gunicorn deployment
+├── index.html · goqii-transcriber.html   standalone GoQii Transcriber page for GitHub Pages (not part of TAALASH)
 ├── pnpm-workspace.yaml       monorepo definition
 └── replit.md                 workspace notes
 ```
@@ -230,5 +259,3 @@ and [INTERVIEW_QA.md](artifacts/search-engine/INTERVIEW_QA.md).
 - User accounts & personalized search
 - Real-time / continuous crawling
 - Larger-scale distributed indexing
-- External dataset ingestion
-# Taalash
